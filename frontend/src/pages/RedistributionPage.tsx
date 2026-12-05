@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, CheckCircle, Play, Truck } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { AlertTriangle, ArrowRight, CheckCircle, Play, ShoppingCart, Truck } from 'lucide-react';
 import { api, getErrorMessage } from '../services/api';
 import {
   Badge,
@@ -40,7 +41,11 @@ interface Proposal {
 }
 
 export const RedistributionPage: React.FC = () => {
+  const navigate = useNavigate();
   const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [unmatchedCritical, setUnmatchedCritical] = useState<
+    { id: number; facility_id: number; facility_name: string; medicine_id: number; medicine_name: string; days_of_stock: number }[]
+  >([]);
   const [loading, setLoading] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,8 +58,20 @@ export const RedistributionPage: React.FC = () => {
   const loadRecommendations = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get('/api/redistribution/recommendations');
+      const [res, critRes] = await Promise.all([
+        api.get('/api/redistribution/recommendations'),
+        api.get('/api/predictions?risk_level=Critical'),
+      ]);
       setProposals(res.data);
+      const matchedPairs = new Set(
+        res.data.map((p: Proposal) => `${p.destination_facility_id}-${p.medicine_id}`)
+      );
+      setUnmatchedCritical(
+        critRes.data.filter(
+          (c: { facility_id: number; medicine_id: number }) =>
+            !matchedPairs.has(`${c.facility_id}-${c.medicine_id}`)
+        )
+      );
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -237,6 +254,32 @@ export const RedistributionPage: React.FC = () => {
             </Card>
           ))}
         </div>
+      )}
+
+      {!loading && unmatchedCritical.length > 0 && (
+        <Card className="p-5 border-amber-200 bg-amber-50/40 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-700" />
+              <h2 className="text-sm font-semibold text-slate-900">
+                Critical Shortages Without Safe Network Donor ({unmatchedCritical.length}) — Procurement Recommended
+              </h2>
+            </div>
+            <Button size="sm" variant="outline" onClick={() => navigate('/procurement')}>
+              <ShoppingCart className="w-3.5 h-3.5" />
+              Open Procurement Planning
+            </Button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+            {unmatchedCritical.slice(0, 6).map((c) => (
+              <div key={c.id} className="p-2.5 rounded-lg bg-white border border-amber-200">
+                <p className="font-semibold text-slate-900">{c.medicine_name}</p>
+                <p className="text-slate-600">{c.facility_name}</p>
+                <p className="text-red-700 font-medium mt-0.5">{c.days_of_stock} days of stock left</p>
+              </div>
+            ))}
+          </div>
+        </Card>
       )}
     </div>
   );

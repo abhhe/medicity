@@ -48,6 +48,7 @@ interface DashboardSummary {
   pending_procurement_recommendations: number;
   estimated_shortages_preventable: number;
   expiry_breakdown: Record<string, number>;
+  predictions_warmup_status?: string;
 }
 
 interface RecentAlert {
@@ -177,6 +178,17 @@ export const DashboardPage: React.FC = () => {
       </div>
 
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+
+      {summary?.predictions_warmup_status === 'running' && (
+        <Card className="p-3.5 bg-sky-50 border-sky-200 text-sky-900 text-xs flex items-center justify-between">
+          <span>
+            Initial ML demand forecasting is warming up in the background. Click Refresh in a few seconds for complete risk counts.
+          </span>
+          <Button size="sm" variant="outline" onClick={loadData}>
+            Refresh Now
+          </Button>
+        </Card>
+      )}
 
       {summary && (
         <>
