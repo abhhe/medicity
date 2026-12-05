@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
@@ -35,12 +36,15 @@ from app.services.intelligence_service import run_predictions
 from app.utils.seed import seed_database
 
 settings = get_settings()
+logger = logging.getLogger("medisaarthi")
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # Ensure tables exist in local dev if alembic wasn't run manually, then seed if empty
     try:
+        if settings.ENVIRONMENT == "production" and settings.SECRET_KEY.startswith("dev-insecure"):
+            logger.critical("SECURITY WARNING: Default development SECRET_KEY is active in production!")
         Base.metadata.create_all(bind=engine)
         db = SessionLocal()
         try:
@@ -50,7 +54,7 @@ async def lifespan(_app: FastAPI):
         finally:
             db.close()
     except Exception:
-        pass
+        logger.exception("Error during application startup initialization")
     yield
 
 
@@ -68,8 +72,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 if settings.ENVIRONMENT == "production":
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_hosts_list)

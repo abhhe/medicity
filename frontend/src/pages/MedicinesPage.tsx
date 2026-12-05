@@ -129,6 +129,7 @@ export const MedicinesPage: React.FC = () => {
           <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <input
               required
+              aria-label="Medicine Name"
               placeholder="Medicine Name"
               value={form.medicine_name}
               onChange={(e) => setForm({ ...form, medicine_name: e.target.value })}
@@ -136,6 +137,7 @@ export const MedicinesPage: React.FC = () => {
             />
             <input
               required
+              aria-label="Generic Name"
               placeholder="Generic Name"
               value={form.generic_name}
               onChange={(e) => setForm({ ...form, generic_name: e.target.value })}
@@ -143,6 +145,7 @@ export const MedicinesPage: React.FC = () => {
             />
             <input
               required
+              aria-label="Medicine Code"
               placeholder="Code (e.g. MED-099)"
               value={form.medicine_code}
               onChange={(e) => setForm({ ...form, medicine_code: e.target.value })}
@@ -150,6 +153,7 @@ export const MedicinesPage: React.FC = () => {
             />
             <input
               required
+              aria-label="Category"
               placeholder="Category"
               value={form.category}
               onChange={(e) => setForm({ ...form, category: e.target.value })}
@@ -157,12 +161,14 @@ export const MedicinesPage: React.FC = () => {
             />
             <input
               required
+              aria-label="Unit"
               placeholder="Unit (vial, strip, bottle)"
               value={form.unit}
               onChange={(e) => setForm({ ...form, unit: e.target.value })}
               className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
             />
             <select
+              aria-label="Criticality"
               value={form.criticality}
               onChange={(e) => setForm({ ...form, criticality: e.target.value })}
               className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
@@ -175,6 +181,7 @@ export const MedicinesPage: React.FC = () => {
               type="number"
               min={0}
               required
+              aria-label="Minimum Safety Stock"
               placeholder="Minimum Safety Stock"
               value={form.minimum_safety_stock}
               onChange={(e) => setForm({ ...form, minimum_safety_stock: Number(e.target.value) })}
@@ -185,6 +192,7 @@ export const MedicinesPage: React.FC = () => {
               min={0}
               step="0.5"
               required
+              aria-label="Unit Price"
               placeholder="Unit Price (INR)"
               value={form.unit_price}
               onChange={(e) => setForm({ ...form, unit_price: Number(e.target.value) })}
@@ -192,6 +200,7 @@ export const MedicinesPage: React.FC = () => {
             />
             <input
               required
+              aria-label="Storage Requirements"
               placeholder="Storage Requirements"
               value={form.storage_requirements}
               onChange={(e) => setForm({ ...form, storage_requirements: e.target.value })}

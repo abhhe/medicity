@@ -81,6 +81,7 @@ export const UsersPage: React.FC = () => {
           <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <input
               required
+              aria-label="Full Name"
               placeholder="Full Name"
               value={form.full_name}
               onChange={(e) => setForm({ ...form, full_name: e.target.value })}
@@ -89,6 +90,7 @@ export const UsersPage: React.FC = () => {
             <input
               required
               type="email"
+              aria-label="Email Address"
               placeholder="Email"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
@@ -98,12 +100,14 @@ export const UsersPage: React.FC = () => {
               required
               type="password"
               minLength={8}
+              aria-label="Password"
               placeholder="Password (min 8 chars)"
               value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })}
               className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
             />
             <select
+              aria-label="User Role"
               value={form.role}
               onChange={(e) => setForm({ ...form, role: e.target.value })}
               className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"

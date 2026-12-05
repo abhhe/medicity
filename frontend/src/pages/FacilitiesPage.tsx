@@ -142,6 +142,7 @@ export const FacilitiesPage: React.FC = () => {
           <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <input
               required
+              aria-label="Facility Name"
               placeholder="Facility Name"
               value={form.facility_name}
               onChange={(e) => setForm({ ...form, facility_name: e.target.value })}
@@ -149,6 +150,7 @@ export const FacilitiesPage: React.FC = () => {
             />
             <input
               required
+              aria-label="Facility Code"
               placeholder="Code (e.g. FAC-M)"
               value={form.facility_code}
               onChange={(e) => setForm({ ...form, facility_code: e.target.value })}
@@ -156,6 +158,7 @@ export const FacilitiesPage: React.FC = () => {
             />
             <input
               required
+              aria-label="Facility Type"
               placeholder="Type (e.g. District Hospital)"
               value={form.facility_type}
               onChange={(e) => setForm({ ...form, facility_type: e.target.value })}
@@ -163,6 +166,7 @@ export const FacilitiesPage: React.FC = () => {
             />
             <input
               required
+              aria-label="Facility Address"
               placeholder="Address"
               value={form.address}
               onChange={(e) => setForm({ ...form, address: e.target.value })}
@@ -172,6 +176,7 @@ export const FacilitiesPage: React.FC = () => {
               type="number"
               step="0.0001"
               required
+              aria-label="Latitude"
               placeholder="Latitude"
               value={form.latitude}
               onChange={(e) => setForm({ ...form, latitude: Number(e.target.value) })}
@@ -181,6 +186,7 @@ export const FacilitiesPage: React.FC = () => {
               type="number"
               step="0.0001"
               required
+              aria-label="Longitude"
               placeholder="Longitude"
               value={form.longitude}
               onChange={(e) => setForm({ ...form, longitude: Number(e.target.value) })}
@@ -189,6 +195,7 @@ export const FacilitiesPage: React.FC = () => {
             <input
               type="number"
               required
+              aria-label="Minimum Storage Capacity"
               placeholder="Storage Capacity"
               value={form.minimum_storage_capacity}
               onChange={(e) => setForm({ ...form, minimum_storage_capacity: Number(e.target.value) })}

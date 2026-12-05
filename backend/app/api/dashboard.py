@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.permissions import get_current_user, is_network_wide_role
+from app.core.permissions import get_current_user
 from app.database.session import get_db
 from app.models import (
     Alert,
@@ -14,13 +14,13 @@ from app.models import (
     Facility,
     Inventory,
     Medicine,
-    MedicineBatch,
     Prediction,
     Recommendation,
     Transfer,
     User,
 )
 from app.services.intelligence_service import get_expiry_overview, run_predictions
+from app.utils.queries import resolve_facility_scope
 
 router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
 
@@ -31,8 +31,7 @@ def dashboard_summary(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not is_network_wide_role(current_user) and current_user.facility_id:
-        facility_id = current_user.facility_id
+    facility_id = resolve_facility_scope(current_user, facility_id)
 
     if db.query(Prediction).count() == 0:
         run_predictions(db)
@@ -109,8 +108,7 @@ def risk_distribution(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not is_network_wide_role(current_user) and current_user.facility_id:
-        facility_id = current_user.facility_id
+    facility_id = resolve_facility_scope(current_user, facility_id)
 
     q = db.query(Prediction.risk_level, func.count(Prediction.id))
     if facility_id is not None:
@@ -129,8 +127,7 @@ def consumption_trends(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not is_network_wide_role(current_user) and current_user.facility_id:
-        facility_id = current_user.facility_id
+    facility_id = resolve_facility_scope(current_user, facility_id)
 
     start_date = date.today() - timedelta(days=days)
     q = db.query(

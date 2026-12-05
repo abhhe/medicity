@@ -20,14 +20,22 @@ from app.services.transfer_service import (
     receive_transfer,
     reject_transfer,
 )
+from app.utils.queries import get_facility_and_medicine_maps
 
 router = APIRouter(prefix="/api/transfers", tags=["Transfers"])
 
 
-def _serialize_transfer(db: Session, t: Transfer) -> TransferOut:
-    src = db.query(Facility).filter(Facility.id == t.source_facility_id).first()
-    dst = db.query(Facility).filter(Facility.id == t.destination_facility_id).first()
-    med = db.query(Medicine).filter(Medicine.id == t.medicine_id).first()
+def _serialize_transfer(
+    db: Session,
+    t: Transfer,
+    fac_map: Optional[dict] = None,
+    med_map: Optional[dict] = None,
+) -> TransferOut:
+    if fac_map is None or med_map is None:
+        fac_map, med_map = get_facility_and_medicine_maps(db)
+    src = fac_map.get(t.source_facility_id)
+    dst = fac_map.get(t.destination_facility_id)
+    med = med_map.get(t.medicine_id)
     batch = db.query(MedicineBatch).filter(MedicineBatch.id == t.batch_id).first()
     return TransferOut(
         id=t.id,
@@ -64,7 +72,8 @@ def list_transfers(
     if status_filter:
         q = q.filter(Transfer.status == status_filter)
     rows = q.order_by(Transfer.id.desc()).all()
-    return [_serialize_transfer(db, t) for t in rows]
+    fac_map, med_map = get_facility_and_medicine_maps(db)
+    return [_serialize_transfer(db, t, fac_map, med_map) for t in rows]
 
 
 @router.post("", response_model=TransferOut, status_code=status.HTTP_201_CREATED)

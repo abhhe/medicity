@@ -149,6 +149,7 @@ export const ExpiryPage: React.FC = () => {
           <form onSubmit={handleAddBatch} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <select
               required
+              aria-label="Select Facility and Medicine"
               value={batchForm.inventory_id}
               onChange={(e) => setBatchForm({ ...batchForm, inventory_id: e.target.value })}
               className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
@@ -162,6 +163,7 @@ export const ExpiryPage: React.FC = () => {
             </select>
             <input
               required
+              aria-label="Batch Number"
               placeholder="Batch Number (e.g. BATCH-2026-01)"
               value={batchForm.batch_number}
               onChange={(e) => setBatchForm({ ...batchForm, batch_number: e.target.value })}
@@ -171,6 +173,7 @@ export const ExpiryPage: React.FC = () => {
               type="number"
               min={1}
               required
+              aria-label="Batch Quantity"
               placeholder="Quantity"
               value={batchForm.quantity}
               onChange={(e) => setBatchForm({ ...batchForm, quantity: Number(e.target.value) })}
@@ -179,12 +182,14 @@ export const ExpiryPage: React.FC = () => {
             <input
               type="date"
               required
+              aria-label="Batch Expiry Date"
               value={batchForm.expiry_date}
               onChange={(e) => setBatchForm({ ...batchForm, expiry_date: e.target.value })}
               className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
             />
             <input
               required
+              aria-label="Storage Requirements"
               placeholder="Storage Requirements"
               value={batchForm.storage_requirements}
               onChange={(e) => setBatchForm({ ...batchForm, storage_requirements: e.target.value })}

@@ -9,7 +9,6 @@ from app.core.permissions import (
     ROLE_PROCUREMENT_OFFICER,
     ROLE_SYSTEM_ADMIN,
     get_current_user,
-    is_network_wide_role,
     require_roles,
 )
 from app.database.session import get_db
@@ -33,13 +32,19 @@ from app.schemas import (
 )
 from app.services.intelligence_service import analyze_procurement, get_average_lead_time
 from app.utils.audit import log_audit
+from app.utils.queries import get_facility_and_medicine_maps, resolve_facility_scope
 
 router = APIRouter(tags=["Procurement & Suppliers"])
 
 
-def _serialize_proc_rec(db: Session, r: Recommendation, lead_time: int) -> ProcurementRecommendationOut:
-    fac = db.query(Facility).filter(Facility.id == r.facility_id).first()
-    med = db.query(Medicine).filter(Medicine.id == r.medicine_id).first()
+def _serialize_proc_rec(
+    r: Recommendation,
+    lead_time: int,
+    fac_map: dict,
+    med_map: dict,
+) -> ProcurementRecommendationOut:
+    fac = fac_map.get(r.facility_id)
+    med = med_map.get(r.medicine_id)
     return ProcurementRecommendationOut(
         id=r.id,
         facility_id=r.facility_id,
@@ -64,9 +69,7 @@ def run_procurement_analysis(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    fac_id = payload.facility_id
-    if not is_network_wide_role(current_user) and current_user.facility_id:
-        fac_id = current_user.facility_id
+    fac_id = resolve_facility_scope(current_user, payload.facility_id)
     recs = analyze_procurement(
         db,
         facility_id=fac_id,
@@ -74,6 +77,7 @@ def run_procurement_analysis(
         planning_period_days=payload.planning_period_days,
     )
     lt = get_average_lead_time(db)
+    fac_map, med_map = get_facility_and_medicine_maps(db)
     log_audit(
         db,
         current_user.id,
@@ -83,7 +87,7 @@ def run_procurement_analysis(
         f"Generated/updated {len(recs)} procurement recommendations ({payload.planning_period_days}d horizon).",
     )
     db.commit()
-    return [_serialize_proc_rec(db, r, lt) for r in recs]
+    return [_serialize_proc_rec(r, lt, fac_map, med_map) for r in recs]
 
 
 @router.get("/api/procurement/recommendations", response_model=List[ProcurementRecommendationOut])
@@ -92,14 +96,14 @@ def list_procurement_recommendations(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not is_network_wide_role(current_user) and current_user.facility_id:
-        facility_id = current_user.facility_id
+    facility_id = resolve_facility_scope(current_user, facility_id)
     q = db.query(Recommendation).filter(Recommendation.recommendation_type == "procurement")
     if facility_id is not None:
         q = q.filter(Recommendation.facility_id == facility_id)
     recs = q.order_by(Recommendation.id.desc()).all()
     lt = get_average_lead_time(db)
-    return [_serialize_proc_rec(db, r, lt) for r in recs]
+    fac_map, med_map = get_facility_and_medicine_maps(db)
+    return [_serialize_proc_rec(r, lt, fac_map, med_map) for r in recs]
 
 
 @router.post("/api/procurement/recommendations/{rec_id}/approve", response_model=ProcurementRecommendationOut)
@@ -118,7 +122,8 @@ def approve_procurement_rec(
     log_audit(db, current_user.id, "PROCUREMENT_APPROVED", "recommendation", rec.id, f"Approved procurement recommendation #{rec.id} ({rec.recommended_quantity} units).")
     db.commit()
     db.refresh(rec)
-    return _serialize_proc_rec(db, rec, get_average_lead_time(db))
+    fac_map, med_map = get_facility_and_medicine_maps(db)
+    return _serialize_proc_rec(rec, get_average_lead_time(db), fac_map, med_map)
 
 
 @router.post("/api/procurement/recommendations/{rec_id}/reject", response_model=ProcurementRecommendationOut)
@@ -137,7 +142,8 @@ def reject_procurement_rec(
     log_audit(db, current_user.id, "PROCUREMENT_REJECTED", "recommendation", rec.id, f"Rejected procurement recommendation #{rec.id}.")
     db.commit()
     db.refresh(rec)
-    return _serialize_proc_rec(db, rec, get_average_lead_time(db))
+    fac_map, med_map = get_facility_and_medicine_maps(db)
+    return _serialize_proc_rec(rec, get_average_lead_time(db), fac_map, med_map)
 
 
 @router.get("/api/suppliers", response_model=List[SupplierOut])
@@ -166,14 +172,17 @@ def list_purchase_orders(
     current_user: User = Depends(get_current_user),
 ):
     q = db.query(PurchaseOrder)
-    if not is_network_wide_role(current_user) and current_user.facility_id:
-        q = q.filter(PurchaseOrder.facility_id == current_user.facility_id)
+    fac_scope = resolve_facility_scope(current_user, None)
+    if fac_scope is not None:
+        q = q.filter(PurchaseOrder.facility_id == fac_scope)
     pos = q.order_by(PurchaseOrder.id.desc()).all()
+    fac_map, med_map = get_facility_and_medicine_maps(db)
+    sup_map = {s.id: s for s in db.query(Supplier).all()}
     out = []
     for po in pos:
-        fac = db.query(Facility).filter(Facility.id == po.facility_id).first()
-        sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).first()
-        med = db.query(Medicine).filter(Medicine.id == po.medicine_id).first()
+        fac = fac_map.get(po.facility_id)
+        sup = sup_map.get(po.supplier_id)
+        med = med_map.get(po.medicine_id)
         out.append(
             PurchaseOrderOut(
                 id=po.id,

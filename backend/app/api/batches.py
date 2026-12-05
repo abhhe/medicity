@@ -7,7 +7,6 @@ from sqlalchemy.orm import Session
 from app.algorithms.expiry import classify_expiry_category
 from app.core.permissions import (
     get_current_user,
-    is_network_wide_role,
     verify_facility_access,
 )
 from app.database.session import get_db
@@ -15,6 +14,7 @@ from app.models import Inventory, MedicineBatch, User
 from app.schemas import BatchCreate, BatchOut, BatchUpdate
 from app.services.intelligence_service import get_expiry_overview
 from app.utils.audit import log_audit
+from app.utils.queries import resolve_facility_scope
 
 router = APIRouter(tags=["Batches & Expiry"])
 
@@ -46,8 +46,7 @@ def list_batches(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not is_network_wide_role(current_user) and current_user.facility_id:
-        facility_id = current_user.facility_id
+    facility_id = resolve_facility_scope(current_user, facility_id)
 
     q = db.query(MedicineBatch).join(Inventory)
     if facility_id is not None:
@@ -139,8 +138,7 @@ def expiry_overview(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not is_network_wide_role(current_user) and current_user.facility_id:
-        facility_id = current_user.facility_id
+    facility_id = resolve_facility_scope(current_user, facility_id)
     return get_expiry_overview(db, facility_id=facility_id)
 
 
@@ -150,6 +148,5 @@ def expiry_at_risk(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not is_network_wide_role(current_user) and current_user.facility_id:
-        facility_id = current_user.facility_id
+    facility_id = resolve_facility_scope(current_user, facility_id)
     return get_expiry_overview(db, facility_id=facility_id)["at_risk_batches"]

@@ -6,7 +6,6 @@ from sqlalchemy.orm import Session
 
 from app.core.permissions import (
     get_current_user,
-    is_network_wide_role,
     verify_facility_access,
 )
 from app.database.session import get_db
@@ -20,6 +19,7 @@ from app.schemas import (
 )
 from app.services.intelligence_service import get_usable_stock
 from app.utils.audit import log_audit
+from app.utils.queries import resolve_facility_scope
 
 router = APIRouter(prefix="/api/inventory", tags=["Inventory"])
 
@@ -50,8 +50,7 @@ def list_inventory(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not is_network_wide_role(current_user) and current_user.facility_id:
-        facility_id = current_user.facility_id
+    facility_id = resolve_facility_scope(current_user, facility_id)
 
     q = db.query(Inventory)
     if facility_id is not None:
