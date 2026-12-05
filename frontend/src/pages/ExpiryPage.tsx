@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CalendarClock, Search, Trash2 } from 'lucide-react';
+import { CalendarClock, Plus, Search, Trash2 } from 'lucide-react';
 import { api, getErrorMessage } from '../services/api';
 import {
   Badge,
@@ -43,18 +43,56 @@ export const ExpiryPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AtRiskBatch | null>(null);
+  const [showAddBatch, setShowAddBatch] = useState(false);
+  const [inventories, setInventories] = useState<any[]>([]);
+  const [batchForm, setBatchForm] = useState({
+    inventory_id: '',
+    batch_number: '',
+    quantity: 50,
+    expiry_date: '',
+    storage_requirements: 'Room Temperature (15-25C)',
+  });
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get('/api/expiry/overview');
+      const [res, invRes] = await Promise.all([
+        api.get('/api/expiry/overview'),
+        api.get('/api/inventory'),
+      ]);
       setOverview(res.data);
+      setInventories(invRes.data);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handleAddBatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccess(null);
+    try {
+      await api.post('/api/batches', {
+        ...batchForm,
+        inventory_id: Number(batchForm.inventory_id),
+        quantity: Number(batchForm.quantity),
+      });
+      setSuccess(`Added batch ${batchForm.batch_number} to inventory.`);
+      setShowAddBatch(false);
+      setBatchForm({
+        inventory_id: '',
+        batch_number: '',
+        quantity: 50,
+        expiry_date: '',
+        storage_requirements: 'Room Temperature (15-25C)',
+      });
+      loadData();
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  };
 
   useEffect(() => {
     loadData();
@@ -86,12 +124,75 @@ export const ExpiryPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">Batch &amp; Expiry Intelligence (FEFO)</h1>
-        <p className="text-sm text-slate-500">
-          First-Expiry-First-Out consumption projection, wastage risk detection, and cold-chain tracking
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Batch &amp; Expiry Intelligence (FEFO)</h1>
+          <p className="text-sm text-slate-500">
+            First-Expiry-First-Out consumption projection, wastage risk detection, and cold-chain tracking
+          </p>
+        </div>
+        <Button onClick={() => setShowAddBatch((v) => !v)}>
+          <Plus className="w-4 h-4" />
+          Add Batch
+        </Button>
       </div>
+
+      {showAddBatch && (
+        <Card className="p-5">
+          <h2 className="text-sm font-semibold text-slate-800 mb-3">Register Medicine Batch</h2>
+          <form onSubmit={handleAddBatch} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <select
+              required
+              value={batchForm.inventory_id}
+              onChange={(e) => setBatchForm({ ...batchForm, inventory_id: e.target.value })}
+              className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="">Select Facility &amp; Medicine...</option>
+              {inventories.map((inv) => (
+                <option key={inv.id} value={inv.id}>
+                  {inv.facility_name} — {inv.medicine_name}
+                </option>
+              ))}
+            </select>
+            <input
+              required
+              placeholder="Batch Number (e.g. BATCH-2026-01)"
+              value={batchForm.batch_number}
+              onChange={(e) => setBatchForm({ ...batchForm, batch_number: e.target.value })}
+              className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+            <input
+              type="number"
+              min={1}
+              required
+              placeholder="Quantity"
+              value={batchForm.quantity}
+              onChange={(e) => setBatchForm({ ...batchForm, quantity: Number(e.target.value) })}
+              className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+            <input
+              type="date"
+              required
+              value={batchForm.expiry_date}
+              onChange={(e) => setBatchForm({ ...batchForm, expiry_date: e.target.value })}
+              className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+            <input
+              required
+              placeholder="Storage Requirements"
+              value={batchForm.storage_requirements}
+              onChange={(e) => setBatchForm({ ...batchForm, storage_requirements: e.target.value })}
+              className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+            <div className="flex gap-2">
+              <Button type="submit">Save Batch</Button>
+              <Button type="button" variant="outline" onClick={() => setShowAddBatch(false)}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
 
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
       {success && <SuccessBanner message={success} onDismiss={() => setSuccess(null)} />}

@@ -10,7 +10,7 @@ from app.core.permissions import ROLE_SYSTEM_ADMIN, get_current_user, require_ro
 from app.database.session import get_db
 from app.models import Alert, AuditLog, Facility, Medicine, Prediction, Recommendation, Transfer, User
 from app.schemas import AlertOut, AuditLogOut
-from app.services.intelligence_service import get_expiry_overview
+from app.services.intelligence_service import get_expiry_overview, run_predictions
 from app.utils.audit import log_audit
 from app.utils.seed import seed_database
 
@@ -130,6 +130,7 @@ def reset_demo_data(
     current_user: User = Depends(require_roles([ROLE_SYSTEM_ADMIN])),
 ):
     stats = seed_database(db, force_reset=True)
+    run_predictions(db)
     log_audit(db, current_user.id, "DEMO_RESET", "system", None, "Reset simulated demo dataset to initial seed state.")
     db.commit()
     return {"message": "Simulated demo dataset reset successfully", "stats": stats}

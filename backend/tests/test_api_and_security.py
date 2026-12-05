@@ -160,3 +160,90 @@ def test_end_to_end_redistribution_and_procurement_workflow(client: TestClient):
     # 7. Audit logs recorded
     logs = client.get("/api/audit-logs", headers=net_headers).json()
     assert any(l["action"] == "TRANSFER_COMPLETED" for l in logs)
+
+
+def test_inventory_batch_reconciliation_and_transfer_guards(client: TestClient):
+    net_headers = _login(client, "network@medisaarthi.ai", "Network@1234")
+
+    # Invalid transfer: zero quantity
+    bad_qty = client.post(
+        "/api/transfers",
+        json={
+            "source_facility_id": 2,
+            "destination_facility_id": 1,
+            "medicine_id": 1,
+            "batch_id": 2,
+            "quantity": 0,
+            "transportation_time_days": 1.0,
+        },
+        headers=net_headers,
+    )
+    assert bad_qty.status_code == 422
+
+    # Invalid transfer: source == destination
+    same_fac = client.post(
+        "/api/transfers",
+        json={
+            "source_facility_id": 1,
+            "destination_facility_id": 1,
+            "medicine_id": 1,
+            "batch_id": 1,
+            "quantity": 1,
+            "transportation_time_days": 1.0,
+        },
+        headers=net_headers,
+    )
+    assert same_fac.status_code == 400
+
+    # Test consumption FEFO batch deduction & inventory update reconciliation
+    invs = client.get("/api/inventory?facility_id=3&medicine_id=1", headers=net_headers).json()
+    assert len(invs) == 1
+    inv_id = invs[0]["id"]
+    orig_avail = invs[0]["available_quantity"]
+
+    cons = client.post(
+        "/api/inventory/consumption",
+        json={
+            "facility_id": 3,
+            "medicine_id": 1,
+            "consumption_date": "2026-12-05",
+            "quantity_consumed": 2,
+        },
+        headers=net_headers,
+    )
+    assert cons.status_code == 201
+    updated = client.get("/api/inventory?facility_id=3&medicine_id=1", headers=net_headers).json()[0]
+    assert updated["available_quantity"] == orig_avail - 2
+
+    # Restore via inventory PUT and verify available_quantity reconciles
+    put_res = client.put(f"/api/inventory/{inv_id}", json={"total_quantity": orig_avail}, headers=net_headers)
+    assert put_res.status_code == 200
+    assert put_res.json()["available_quantity"] == orig_avail
+
+
+def test_health_and_prediction_model_comparison(client: TestClient):
+    h_ok = client.get("/health")
+    assert h_ok.status_code == 200
+    assert h_ok.json()["status"] == "healthy"
+
+    # Simulate DB connection failure on /health
+    def broken_db():
+        class BrokenSession:
+            def execute(self, *_args, **_kwargs):
+                raise RuntimeError("Simulated DB outage")
+        yield BrokenSession()
+
+    prev = app.dependency_overrides[get_db]
+    app.dependency_overrides[get_db] = broken_db
+    h_fail = client.get("/health")
+    assert h_fail.status_code == 503
+    app.dependency_overrides[get_db] = prev
+
+    # Prediction model comparison endpoint
+    net_headers = _login(client, "network@medisaarthi.ai", "Network@1234")
+    preds = client.get("/api/predictions", headers=net_headers).json()
+    assert len(preds) > 0
+    comp = client.get(f"/api/predictions/{preds[0]['id']}/compare", headers=net_headers)
+    assert comp.status_code == 200
+    assert "selected_model" in comp.json()
+    assert "models" in comp.json()

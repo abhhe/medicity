@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -10,7 +10,7 @@ from app.core.permissions import (
     verify_facility_access,
 )
 from app.database.session import get_db
-from app.models import ConsumptionHistory, Inventory, User
+from app.models import ConsumptionHistory, Inventory, MedicineBatch, User
 from app.schemas import (
     ConsumptionCreate,
     ConsumptionOut,
@@ -118,6 +118,42 @@ def update_inventory(
     if new_reserved > new_total:
         raise HTTPException(status_code=400, detail="Reserved quantity cannot exceed total quantity")
 
+    delta = new_total - inv.total_quantity
+    if delta > 0:
+        latest_batch = (
+            db.query(MedicineBatch)
+            .filter(MedicineBatch.inventory_id == inv.id, MedicineBatch.expiry_date > date.today())
+            .order_by(MedicineBatch.expiry_date.desc())
+            .first()
+        )
+        if latest_batch:
+            latest_batch.quantity += delta
+        else:
+            db.add(
+                MedicineBatch(
+                    inventory_id=inv.id,
+                    batch_number=f"ADJ-{inv.id}-{date.today().strftime('%Y%m%d')}",
+                    quantity=delta,
+                    manufacturing_date=date.today(),
+                    expiry_date=date.today() + timedelta(days=180),
+                    storage_requirements=inv.medicine.storage_requirements,
+                )
+            )
+    elif delta < 0:
+        to_deduct = abs(delta)
+        batches = (
+            db.query(MedicineBatch)
+            .filter(MedicineBatch.inventory_id == inv.id, MedicineBatch.quantity > 0)
+            .order_by(MedicineBatch.expiry_date.asc())
+            .all()
+        )
+        for b in batches:
+            if to_deduct <= 0:
+                break
+            take = min(b.quantity, to_deduct)
+            b.quantity -= take
+            to_deduct -= take
+
     inv.total_quantity = new_total
     inv.reserved_quantity = new_reserved
     log_audit(
@@ -175,6 +211,25 @@ def record_consumption(
         if inv.total_quantity < payload.quantity_consumed:
             raise HTTPException(status_code=400, detail="Consumption exceeds available total inventory")
         inv.total_quantity -= payload.quantity_consumed
+
+        # Deduct from non-expired batches in FEFO order to keep batch totals reconciled
+        remaining = payload.quantity_consumed
+        fefo_batches = (
+            db.query(MedicineBatch)
+            .filter(
+                MedicineBatch.inventory_id == inv.id,
+                MedicineBatch.quantity > 0,
+                MedicineBatch.expiry_date > date.today(),
+            )
+            .order_by(MedicineBatch.expiry_date.asc())
+            .all()
+        )
+        for b in fefo_batches:
+            if remaining <= 0:
+                break
+            take = min(b.quantity, remaining)
+            b.quantity -= take
+            remaining -= take
 
     entry = ConsumptionHistory(**payload.model_dump())
     db.add(entry)

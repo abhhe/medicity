@@ -1,9 +1,10 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '../contexts/AuthContext';
 import { LoginPage } from '../pages/LoginPage';
-import { Badge, StatCard } from '../components/UI';
+import { Badge, ConfirmDialog, ErrorBanner, StatCard } from '../components/UI';
+import { api } from '../services/api';
 
 describe('MediSaarthi AI Frontend', () => {
   it('renders login page with demo role quick-fill buttons', () => {
@@ -24,15 +25,45 @@ describe('MediSaarthi AI Frontend', () => {
     expect(emailInput.value).toBe('network@medisaarthi.ai');
   });
 
-  it('renders StatCard and Badge components accurately', () => {
+  it('displays API error banner when login fails', async () => {
+    vi.spyOn(api, 'post').mockRejectedValueOnce(new Error('Invalid email or password'));
+    render(
+      <AuthProvider>
+        <MemoryRouter>
+          <LoginPage />
+        </MemoryRouter>
+      </AuthProvider>
+    );
+
+    fireEvent.click(screen.getByText('Network Admin'));
+    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/invalid email or password/i)).toBeInTheDocument();
+    });
+  });
+
+  it('renders StatCard, Badge, ErrorBanner, and ConfirmDialog accurately', () => {
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
     render(
       <div>
         <StatCard title="Critical Risks" value={4} icon={<span>!</span>} accent="red" />
         <Badge variant="critical">Critical</Badge>
+        <ErrorBanner message="Network timeout" />
+        <ConfirmDialog
+          open={true}
+          title="Confirm Action"
+          message="Proceed with transfer?"
+          onConfirm={onConfirm}
+          onCancel={onCancel}
+        />
       </div>
     );
     expect(screen.getByText('Critical Risks')).toBeInTheDocument();
     expect(screen.getByText('4')).toBeInTheDocument();
-    expect(screen.getByText('Critical')).toBeInTheDocument();
+    expect(screen.getByText('Network timeout')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 });

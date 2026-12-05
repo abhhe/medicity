@@ -88,7 +88,7 @@ def create_transfer_proposal(
 
 
 def approve_transfer(db: Session, transfer_id: int, approver_id: int) -> Transfer:
-    transfer = db.query(Transfer).filter(Transfer.id == transfer_id).first()
+    transfer = db.query(Transfer).filter(Transfer.id == transfer_id).with_for_update().first()
     if not transfer:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transfer not found")
     if transfer.status != "proposed":
@@ -97,7 +97,7 @@ def approve_transfer(db: Session, transfer_id: int, approver_id: int) -> Transfe
             detail=f"Transfer cannot be approved from status '{transfer.status}'",
         )
 
-    batch = db.query(MedicineBatch).filter(MedicineBatch.id == transfer.batch_id).first()
+    batch = db.query(MedicineBatch).filter(MedicineBatch.id == transfer.batch_id).with_for_update().first()
     if not batch or batch.expiry_date <= date.today():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

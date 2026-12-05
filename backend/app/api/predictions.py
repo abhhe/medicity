@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.core.permissions import get_current_user, is_network_wide_role
 from app.database.session import get_db
-from app.models import Facility, Inventory, Medicine, Prediction, User
+from app.ml.forecasting import forecast_daily_demand
+from app.models import ConsumptionHistory, Facility, Inventory, Medicine, Prediction, User
 from app.schemas import PredictionOut, PredictionRunRequest
 from app.services.intelligence_service import get_usable_stock, run_predictions
 from app.utils.audit import log_audit
@@ -104,3 +105,31 @@ def get_prediction(
     if not p:
         raise HTTPException(status_code=404, detail="Prediction not found")
     return _serialize_prediction(db, p)
+
+
+@router.get("/{prediction_id}/compare")
+def compare_prediction_models(
+    prediction_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    p = db.query(Prediction).filter(Prediction.id == prediction_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Prediction not found")
+    rows = (
+        db.query(ConsumptionHistory.quantity_consumed)
+        .filter(
+            ConsumptionHistory.facility_id == p.facility_id,
+            ConsumptionHistory.medicine_id == p.medicine_id,
+        )
+        .order_by(ConsumptionHistory.consumption_date.asc())
+        .all()
+    )
+    forecast = forecast_daily_demand([r[0] for r in rows])
+    return {
+        "prediction_id": p.id,
+        "selected_model": forecast.model_name,
+        "history_days": len(rows),
+        "confidence_note": forecast.confidence_note,
+        "models": forecast.model_comparison,
+    }

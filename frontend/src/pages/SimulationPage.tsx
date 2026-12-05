@@ -184,6 +184,20 @@ export const SimulationPage: React.FC = () => {
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
             />
           </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Shift Batch Expiry Dates (days)
+            </label>
+            <input
+              type="number"
+              min={-365}
+              max={365}
+              value={expiryShift}
+              onChange={(e) => setExpiryShift(Number(e.target.value))}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 pt-2">
