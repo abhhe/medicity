@@ -19,7 +19,7 @@ services:
           name: medisaarthi-db
           property: connectionString
       - key: CORS_ORIGINS
-        value: https://medisaarthi-ai.onrender.com
+        value: https://medicity-sopg.onrender.com,https://medisaarthi-ai.onrender.com
       - key: GEMINI_API_KEY
         sync: false
 

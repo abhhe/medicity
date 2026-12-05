@@ -4,7 +4,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -106,13 +106,46 @@ def health_check(db: Session = Depends(get_db)):
 
 
 # Serve React production build when present
-FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
-if FRONTEND_DIST.exists() and (FRONTEND_DIST / "index.html").exists():
-    assets_dir = FRONTEND_DIST / "assets"
-    if assets_dir.exists():
-        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_CANDIDATE_DISTS = [
+    _REPO_ROOT / "frontend" / "dist",
+    Path.cwd() / "frontend" / "dist",
+    Path.cwd().parent / "frontend" / "dist",
+]
+FRONTEND_DIST = next((p for p in _CANDIDATE_DISTS if (p / "index.html").exists()), _CANDIDATE_DISTS[0])
+_HAS_FRONTEND = (FRONTEND_DIST / "index.html").exists()
 
-    @app.get("/{full_path:path}")
+if _HAS_FRONTEND and (FRONTEND_DIST / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    for name in ("favicon.ico", "favicon.svg"):
+        icon_path = FRONTEND_DIST / name
+        if icon_path.exists() and icon_path.is_file():
+            return FileResponse(str(icon_path))
+    return Response(status_code=204)
+
+
+@app.get("/", include_in_schema=False)
+async def serve_root():
+    if _HAS_FRONTEND:
+        return FileResponse(str(FRONTEND_DIST / "index.html"))
+    return JSONResponse(
+        status_code=200,
+        content={
+            "app": settings.APP_NAME,
+            "status": "running",
+            "message": "Backend API is active. Build frontend/dist to serve the React UI from /.",
+            "docs": "/docs",
+            "health": "/health",
+        },
+    )
+
+
+if _HAS_FRONTEND:
+    @app.get("/{full_path:path}", include_in_schema=False)
     async def serve_spa(request: Request, full_path: str):
         if full_path.startswith("api/") or full_path in ("health", "docs", "openapi.json", "redoc"):
             return JSONResponse(status_code=404, content={"detail": "Not found"})

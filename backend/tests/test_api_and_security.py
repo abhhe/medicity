@@ -291,3 +291,17 @@ def test_medicine_y_no_donor_procurement_and_po_lifecycle(client: TestClient):
     recv_po = client.post(f"/api/purchase-orders/{po_id}/receive", headers=proc_headers)
     assert recv_po.status_code == 200
     assert recv_po.json()["status"] == "received"
+
+
+def test_root_favicon_docs_and_spa_routes(client: TestClient):
+    root = client.get("/")
+    assert root.status_code == 200
+
+    fav = client.get("/favicon.ico")
+    assert fav.status_code in (200, 204)
+
+    docs = client.get("/docs")
+    assert docs.status_code == 200
+
+    unknown_api = client.get("/api/nonexistent-endpoint")
+    assert unknown_api.status_code == 404
