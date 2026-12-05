@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
   ArrowLeftRight,
   BarChart3,
   Bot,
@@ -26,6 +27,7 @@ import { useAuth } from '../contexts/AuthContext';
 export const DashboardLayout: React.FC = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const navItems = [
@@ -139,6 +141,15 @@ export const DashboardLayout: React.FC = () => {
               aria-label="Open navigation"
             >
               <Menu className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => (location.pathname === '/' ? navigate(0) : window.history.length > 1 ? navigate(-1) : navigate('/'))}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 transition-colors"
+              aria-label="Go back"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back
             </button>
             <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
               Simulated Healthcare Network Data (Demo Mode)
