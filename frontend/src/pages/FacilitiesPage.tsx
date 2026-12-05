@@ -1,0 +1,266 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Building2, Plus, Search, Trash2 } from 'lucide-react';
+import { api, getErrorMessage } from '../services/api';
+import { useAuth } from '../contexts/AuthContext';
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  ErrorBanner,
+  LoadingSpinner,
+  SuccessBanner,
+} from '../components/UI';
+
+interface Facility {
+  id: number;
+  facility_name: string;
+  facility_code: string;
+  facility_type: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  minimum_storage_capacity: number;
+  is_active: boolean;
+}
+
+export const FacilitiesPage: React.FC = () => {
+  const { user } = useAuth();
+  const [facilities, setFacilities] = useState<Facility[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [showForm, setShowForm] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Facility | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  const [form, setForm] = useState({
+    facility_name: '',
+    facility_code: '',
+    facility_type: 'Community Hospital',
+    address: '',
+    latitude: 12.97,
+    longitude: 77.59,
+    minimum_storage_capacity: 2000,
+  });
+
+  const canEdit =
+    user?.role === 'System Administrator' || user?.role === 'Network Administrator';
+
+  const loadFacilities = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await api.get('/api/facilities');
+      setFacilities(res.data);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadFacilities();
+  }, [loadFacilities]);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccess(null);
+    try {
+      await api.post('/api/facilities', form);
+      setSuccess(`Added facility ${form.facility_name}.`);
+      setShowForm(false);
+      setForm({
+        facility_name: '',
+        facility_code: '',
+        facility_type: 'Community Hospital',
+        address: '',
+        latitude: 12.97,
+        longitude: 77.59,
+        minimum_storage_capacity: 2000,
+      });
+      loadFacilities();
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      await api.delete(`/api/facilities/${deleteTarget.id}`);
+      setSuccess(`Deleted facility ${deleteTarget.facility_name}.`);
+      setDeleteTarget(null);
+      loadFacilities();
+    } catch (err) {
+      setError(getErrorMessage(err));
+      setDeleteTarget(null);
+    }
+  };
+
+  const filtered = facilities.filter(
+    (f) =>
+      f.facility_name.toLowerCase().includes(search.toLowerCase()) ||
+      f.facility_code.toLowerCase().includes(search.toLowerCase()) ||
+      f.address.toLowerCase().includes(search.toLowerCase())
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Healthcare Facilities Network</h1>
+          <p className="text-sm text-slate-500">
+            Connected hospitals, regional depots, and primary health centers
+          </p>
+        </div>
+        {canEdit && (
+          <Button onClick={() => setShowForm((v) => !v)}>
+            <Plus className="w-4 h-4" />
+            Add Facility
+          </Button>
+        )}
+      </div>
+
+      {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+      {success && <SuccessBanner message={success} onDismiss={() => setSuccess(null)} />}
+
+      {showForm && (
+        <Card className="p-5">
+          <h2 className="text-sm font-semibold text-slate-800 mb-4">Register New Facility</h2>
+          <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <input
+              required
+              placeholder="Facility Name"
+              value={form.facility_name}
+              onChange={(e) => setForm({ ...form, facility_name: e.target.value })}
+              className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+            <input
+              required
+              placeholder="Code (e.g. FAC-M)"
+              value={form.facility_code}
+              onChange={(e) => setForm({ ...form, facility_code: e.target.value })}
+              className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+            <input
+              required
+              placeholder="Type (e.g. District Hospital)"
+              value={form.facility_type}
+              onChange={(e) => setForm({ ...form, facility_type: e.target.value })}
+              className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+            <input
+              required
+              placeholder="Address"
+              value={form.address}
+              onChange={(e) => setForm({ ...form, address: e.target.value })}
+              className="px-3 py-2 text-sm border border-slate-300 rounded-lg sm:col-span-2"
+            />
+            <input
+              type="number"
+              step="0.0001"
+              required
+              placeholder="Latitude"
+              value={form.latitude}
+              onChange={(e) => setForm({ ...form, latitude: Number(e.target.value) })}
+              className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+            <input
+              type="number"
+              step="0.0001"
+              required
+              placeholder="Longitude"
+              value={form.longitude}
+              onChange={(e) => setForm({ ...form, longitude: Number(e.target.value) })}
+              className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+            <input
+              type="number"
+              required
+              placeholder="Storage Capacity"
+              value={form.minimum_storage_capacity}
+              onChange={(e) => setForm({ ...form, minimum_storage_capacity: Number(e.target.value) })}
+              className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+            <div className="sm:col-span-2 lg:col-span-3 flex gap-2">
+              <Button type="submit">Save Facility</Button>
+              <Button type="button" variant="outline" onClick={() => setShowForm(false)}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      <Card className="p-4">
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search facilities by name, code, or city..."
+            className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg"
+          />
+        </div>
+      </Card>
+
+      {loading ? (
+        <LoadingSpinner label="Loading facilities..." />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {filtered.map((f) => (
+            <Card key={f.id} className="p-5 flex flex-col justify-between">
+              <div>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Building2 className="w-4 h-4 text-navy-700 shrink-0" />
+                    <code className="text-xs font-bold text-navy-800 bg-navy-50 px-2 py-0.5 rounded">
+                      {f.facility_code}
+                    </code>
+                  </div>
+                  <Badge variant={f.is_active ? 'low' : 'neutral'}>
+                    {f.is_active ? 'Active' : 'Inactive'}
+                  </Badge>
+                </div>
+                <h3 className="mt-3 font-semibold text-slate-900">{f.facility_name}</h3>
+                <p className="text-xs text-slate-500 mt-1">{f.facility_type}</p>
+                <p className="text-xs text-slate-600 mt-2">{f.address}</p>
+              </div>
+
+              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                <span>
+                  Capacity: <strong>{f.minimum_storage_capacity.toLocaleString()}</strong>
+                </span>
+                <span>
+                  {f.latitude.toFixed(2)}, {f.longitude.toFixed(2)}
+                </span>
+                {user?.role === 'System Administrator' && (
+                  <button
+                    onClick={() => setDeleteTarget(f)}
+                    className="text-red-600 hover:text-red-800"
+                    title="Delete facility"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={!!deleteTarget}
+        title="Delete Facility"
+        message={`Delete ${deleteTarget?.facility_name}? This will remove associated inventory and predictions.`}
+        confirmLabel="Delete"
+        danger
+        onConfirm={handleDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
+    </div>
+  );
+};

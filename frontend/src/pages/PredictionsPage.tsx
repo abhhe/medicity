@@ -1,0 +1,197 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Activity, Play, Search } from 'lucide-react';
+import { api, getErrorMessage } from '../services/api';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  ErrorBanner,
+  LoadingSpinner,
+  SuccessBanner,
+  riskVariant,
+} from '../components/UI';
+
+interface Prediction {
+  id: number;
+  facility_id: number;
+  facility_name: string;
+  medicine_id: number;
+  medicine_name: string;
+  medicine_code: string;
+  available_stock: number;
+  safety_stock: number;
+  predicted_daily_demand: number;
+  days_of_stock: number;
+  predicted_stockout_date: string | null;
+  risk_level: string;
+  model_name: string;
+  mae: number | null;
+  rmse: number | null;
+  reorder_point: number;
+  confidence_note: string;
+  contributing_factors: string;
+}
+
+export const PredictionsPage: React.FC = () => {
+  const [predictions, setPredictions] = useState<Prediction[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  const [search, setSearch] = useState('');
+  const [riskFilter, setRiskFilter] = useState('');
+
+  const loadPredictions = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const params = riskFilter ? `?risk_level=${riskFilter}` : '';
+      const res = await api.get(`/api/predictions${params}`);
+      setPredictions(res.data);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [riskFilter]);
+
+  useEffect(() => {
+    loadPredictions();
+  }, [loadPredictions]);
+
+  const handleRunPredictions = async () => {
+    setRunning(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await api.post('/api/predictions/run', {});
+      setPredictions(res.data);
+      setSuccess(`Stockout & ML demand forecasting completed for ${res.data.length} facility-medicine pairs.`);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const filtered = predictions.filter(
+    (p) =>
+      p.facility_name.toLowerCase().includes(search.toLowerCase()) ||
+      p.medicine_name.toLowerCase().includes(search.toLowerCase()) ||
+      p.medicine_code.toLowerCase().includes(search.toLowerCase())
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Predictive Stockout Intelligence</h1>
+          <p className="text-sm text-slate-500">
+            Time-series ML demand forecasting (Moving Average, Random Forest, Gradient Boosting) &amp; DOS/ROP risk engine
+          </p>
+        </div>
+        <Button onClick={handleRunPredictions} disabled={running}>
+          <Play className="w-4 h-4" />
+          {running ? 'Running ML Models...' : 'Run Stockout Analysis'}
+        </Button>
+      </div>
+
+      {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+      {success && <SuccessBanner message={success} onDismiss={() => setSuccess(null)} />}
+
+      <Card className="p-4 flex flex-col sm:flex-row gap-3">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search facility or medicine..."
+            className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-navy-600 outline-none"
+          />
+        </div>
+        <select
+          aria-label="Filter by risk level"
+          value={riskFilter}
+          onChange={(e) => setRiskFilter(e.target.value)}
+          className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+        >
+          <option value="">All Risk Levels</option>
+          <option value="Critical">Critical</option>
+          <option value="High">High</option>
+          <option value="Medium">Medium</option>
+          <option value="Low">Low</option>
+        </select>
+      </Card>
+
+      {loading ? (
+        <LoadingSpinner label="Loading stockout predictions..." />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          title="No predictions match your filter"
+          description="Try clearing the search filter or run the stockout analysis engine."
+        />
+      ) : (
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 uppercase">
+                <tr>
+                  <th className="py-3 px-4">Facility &amp; Medicine</th>
+                  <th className="py-3 px-4">Usable / Safety</th>
+                  <th className="py-3 px-4">Daily Demand</th>
+                  <th className="py-3 px-4">DOS &amp; Stockout</th>
+                  <th className="py-3 px-4">ROP</th>
+                  <th className="py-3 px-4">Risk</th>
+                  <th className="py-3 px-4">Selected Model &amp; Metrics</th>
+                  <th className="py-3 px-4">Contributing Factors</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {filtered.map((p) => (
+                  <tr key={p.id} className="hover:bg-slate-50/80">
+                    <td className="py-3 px-4">
+                      <p className="font-semibold text-slate-900">{p.medicine_name}</p>
+                      <p className="text-xs text-slate-500">{p.facility_name}</p>
+                    </td>
+                    <td className="py-3 px-4 font-mono text-xs">
+                      <span className="font-semibold text-slate-900">{p.available_stock}</span> /{' '}
+                      <span className="text-slate-500">{p.safety_stock}</span>
+                    </td>
+                    <td className="py-3 px-4 font-mono text-xs">
+                      {p.predicted_daily_demand} /day
+                    </td>
+                    <td className="py-3 px-4">
+                      <p className="font-semibold text-slate-900">{p.days_of_stock} days</p>
+                      <p className="text-xs text-slate-500">
+                        {p.predicted_stockout_date || 'No stockout in 180d'}
+                      </p>
+                    </td>
+                    <td className="py-3 px-4 font-mono text-xs">{p.reorder_point}</td>
+                    <td className="py-3 px-4">
+                      <Badge variant={riskVariant(p.risk_level)}>{p.risk_level}</Badge>
+                    </td>
+                    <td className="py-3 px-4 text-xs">
+                      <p className="font-medium text-navy-800 flex items-center gap-1">
+                        <Activity className="w-3.5 h-3.5" />
+                        {p.model_name}
+                      </p>
+                      <p className="text-slate-500 mt-0.5">
+                        {p.mae !== null ? `MAE: ${p.mae} | RMSE: ${p.rmse}` : p.confidence_note}
+                      </p>
+                    </td>
+                    <td className="py-3 px-4 text-xs text-slate-600 max-w-xs">
+                      {p.contributing_factors}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+};

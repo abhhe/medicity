@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: medisaarthi-ai
+    runtime: python
+    plan: free
+    buildCommand: |
+      pip install -r backend/requirements.txt
+      cd frontend && npm install && npm run build
+    startCommand: |
+      cd backend && alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: medisaarthi-db
+          property: connectionString
+      - key: CORS_ORIGINS
+        value: https://medisaarthi-ai.onrender.com
+      - key: GEMINI_API_KEY
+        sync: false
+
+databases:
+  - name: medisaarthi-db
+    plan: free
+    databaseName: medisaarthi
+    user: medisaarthi_user

@@ -1,0 +1,204 @@
+from datetime import date, timedelta
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.core.permissions import get_current_user, is_network_wide_role
+from app.database.session import get_db
+from app.models import (
+    Alert,
+    AuditLog,
+    ConsumptionHistory,
+    Facility,
+    Inventory,
+    Medicine,
+    MedicineBatch,
+    Prediction,
+    Recommendation,
+    Transfer,
+    User,
+)
+from app.services.intelligence_service import get_expiry_overview, run_predictions
+
+router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
+
+
+@router.get("/summary")
+def dashboard_summary(
+    facility_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not is_network_wide_role(current_user) and current_user.facility_id:
+        facility_id = current_user.facility_id
+
+    if db.query(Prediction).count() == 0:
+        run_predictions(db)
+
+    fac_q = db.query(Facility).filter(Facility.is_active.is_(True))
+    if facility_id is not None:
+        fac_q = fac_q.filter(Facility.id == facility_id)
+    total_facilities = fac_q.count()
+
+    total_medicines = db.query(Medicine).filter(Medicine.is_active.is_(True)).count()
+
+    inv_q = db.query(func.coalesce(func.sum(Inventory.total_quantity), 0))
+    if facility_id is not None:
+        inv_q = inv_q.filter(Inventory.facility_id == facility_id)
+    total_inventory_units = int(inv_q.scalar() or 0)
+
+    pred_q = db.query(Prediction)
+    if facility_id is not None:
+        pred_q = pred_q.filter(Prediction.facility_id == facility_id)
+    critical_stockout_count = pred_q.filter(Prediction.risk_level.in_(["Critical", "High"])).count()
+
+    expiry_info = get_expiry_overview(db, facility_id=facility_id)
+    approaching_expiry_count = (
+        expiry_info["counts"]["Critical"]
+        + expiry_info["counts"]["Approaching Expiry"]
+        + expiry_info["counts"]["Expired"]
+    )
+
+    # Facilities with surplus (> safety_stock * 1.5 on at least one medicine)
+    surplus_fac_ids = set()
+    for inv in db.query(Inventory).join(Medicine).all():
+        if facility_id is not None and inv.facility_id != facility_id:
+            continue
+        if inv.total_quantity - inv.reserved_quantity > inv.medicine.minimum_safety_stock * 1.5:
+            surplus_fac_ids.add(inv.facility_id)
+
+    pending_redist = db.query(Recommendation).filter(
+        Recommendation.recommendation_type == "redistribution",
+        Recommendation.status == "pending",
+    )
+    pending_proc = db.query(Recommendation).filter(
+        Recommendation.recommendation_type == "procurement",
+        Recommendation.status == "pending",
+    )
+    if facility_id is not None:
+        pending_redist = pending_redist.filter(Recommendation.facility_id == facility_id)
+        pending_proc = pending_proc.filter(Recommendation.facility_id == facility_id)
+
+    pending_redistribution_count = pending_redist.count()
+    pending_procurement_count = pending_proc.count()
+
+    completed_or_approved_transfers = db.query(Transfer).filter(
+        Transfer.status.in_(["approved", "in_transit", "completed"])
+    ).count()
+
+    return {
+        "total_facilities": total_facilities,
+        "total_medicines": total_medicines,
+        "total_inventory_units": total_inventory_units,
+        "critical_stockout_risks": critical_stockout_count,
+        "approaching_expiry_batches": approaching_expiry_count,
+        "facilities_with_surplus": len(surplus_fac_ids),
+        "pending_redistribution_proposals": pending_redistribution_count,
+        "pending_procurement_recommendations": pending_procurement_count,
+        "estimated_shortages_preventable": pending_redistribution_count + completed_or_approved_transfers,
+        "expiry_breakdown": expiry_info["counts"],
+        "is_simulated_data": True,
+    }
+
+
+@router.get("/risk-distribution")
+def risk_distribution(
+    facility_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not is_network_wide_role(current_user) and current_user.facility_id:
+        facility_id = current_user.facility_id
+
+    q = db.query(Prediction.risk_level, func.count(Prediction.id))
+    if facility_id is not None:
+        q = q.filter(Prediction.facility_id == facility_id)
+    rows = q.group_by(Prediction.risk_level).all()
+    counts = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0}
+    for risk, cnt in rows:
+        counts[risk] = cnt
+    return [{"risk_level": k, "count": v} for k, v in counts.items()]
+
+
+@router.get("/consumption-trends")
+def consumption_trends(
+    days: int = Query(default=30, ge=7, le=180),
+    facility_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not is_network_wide_role(current_user) and current_user.facility_id:
+        facility_id = current_user.facility_id
+
+    start_date = date.today() - timedelta(days=days)
+    q = db.query(
+        ConsumptionHistory.consumption_date,
+        func.sum(ConsumptionHistory.quantity_consumed),
+    ).filter(ConsumptionHistory.consumption_date >= start_date)
+    if facility_id is not None:
+        q = q.filter(ConsumptionHistory.facility_id == facility_id)
+    rows = q.group_by(ConsumptionHistory.consumption_date).order_by(ConsumptionHistory.consumption_date.asc()).all()
+    return [{"date": str(d), "quantity_consumed": int(qty or 0)} for d, qty in rows]
+
+
+@router.get("/facility-comparison")
+def facility_comparison(
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    rows = (
+        db.query(
+            Facility.id,
+            Facility.facility_code,
+            Facility.facility_name,
+            func.coalesce(func.sum(Inventory.total_quantity), 0).label("total_units"),
+        )
+        .outerjoin(Inventory, Facility.id == Inventory.facility_id)
+        .filter(Facility.is_active.is_(True))
+        .group_by(Facility.id, Facility.facility_code, Facility.facility_name)
+        .order_by(Facility.id.asc())
+        .all()
+    )
+    return [
+        {
+            "facility_id": r.id,
+            "facility_code": r.facility_code,
+            "facility_name": r.facility_name,
+            "total_units": int(r.total_units or 0),
+        }
+        for r in rows
+    ]
+
+
+@router.get("/activity")
+def recent_activity(
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    alerts = db.query(Alert).order_by(Alert.created_at.desc()).limit(6).all()
+    audits = db.query(AuditLog).order_by(AuditLog.timestamp.desc()).limit(8).all()
+    return {
+        "recent_alerts": [
+            {
+                "id": a.id,
+                "severity": a.severity,
+                "title": a.title,
+                "message": a.message,
+                "is_resolved": a.is_resolved,
+                "created_at": a.created_at,
+            }
+            for a in alerts
+        ],
+        "recent_audit_logs": [
+            {
+                "id": log.id,
+                "action": log.action,
+                "entity_type": log.entity_type,
+                "description": log.description,
+                "timestamp": log.timestamp,
+            }
+            for log in audits
+        ],
+    }

@@ -1,0 +1,106 @@
+from datetime import date
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from app.core.permissions import get_current_user, is_network_wide_role
+from app.database.session import get_db
+from app.models import Facility, Inventory, Medicine, Prediction, User
+from app.schemas import PredictionOut, PredictionRunRequest
+from app.services.intelligence_service import get_usable_stock, run_predictions
+from app.utils.audit import log_audit
+
+router = APIRouter(prefix="/api/predictions", tags=["Predictions"])
+
+
+def _serialize_prediction(db: Session, p: Prediction) -> PredictionOut:
+    fac = db.query(Facility).filter(Facility.id == p.facility_id).first()
+    med = db.query(Medicine).filter(Medicine.id == p.medicine_id).first()
+    inv = (
+        db.query(Inventory)
+        .filter(Inventory.facility_id == p.facility_id, Inventory.medicine_id == p.medicine_id)
+        .first()
+    )
+    usable = get_usable_stock(db, inv, date.today()) if inv else 0
+    return PredictionOut(
+        id=p.id,
+        facility_id=p.facility_id,
+        facility_name=fac.facility_name if fac else "Unknown",
+        medicine_id=p.medicine_id,
+        medicine_name=med.medicine_name if med else "Unknown",
+        medicine_code=med.medicine_code if med else "",
+        available_stock=usable,
+        safety_stock=med.minimum_safety_stock if med else 0,
+        predicted_daily_demand=p.predicted_daily_demand,
+        days_of_stock=p.days_of_stock,
+        predicted_stockout_date=p.predicted_stockout_date,
+        risk_level=p.risk_level,
+        model_name=p.model_name,
+        mae=p.mae,
+        rmse=p.rmse,
+        reorder_point=p.reorder_point,
+        confidence_note=p.confidence_note,
+        contributing_factors=p.contributing_factors,
+        generated_at=p.generated_at,
+    )
+
+
+@router.post("/run", response_model=List[PredictionOut])
+def trigger_predictions(
+    payload: PredictionRunRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    fac_id = payload.facility_id
+    if not is_network_wide_role(current_user) and current_user.facility_id:
+        fac_id = current_user.facility_id
+    preds = run_predictions(db, facility_id=fac_id, medicine_id=payload.medicine_id)
+    log_audit(
+        db,
+        current_user.id,
+        "PREDICTIONS_RUN",
+        "prediction",
+        None,
+        f"Executed stockout & ML demand forecasting for {len(preds)} facility-medicine pairs.",
+    )
+    db.commit()
+    return [_serialize_prediction(db, p) for p in preds]
+
+
+@router.get("", response_model=List[PredictionOut])
+def list_predictions(
+    facility_id: Optional[int] = Query(default=None),
+    medicine_id: Optional[int] = Query(default=None),
+    risk_level: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not is_network_wide_role(current_user) and current_user.facility_id:
+        facility_id = current_user.facility_id
+
+    if db.query(Prediction).count() == 0:
+        run_predictions(db)
+
+    q = db.query(Prediction)
+    if facility_id is not None:
+        q = q.filter(Prediction.facility_id == facility_id)
+    if medicine_id is not None:
+        q = q.filter(Prediction.medicine_id == medicine_id)
+    if risk_level:
+        q = q.filter(Prediction.risk_level == risk_level)
+
+    preds = q.order_by(Prediction.days_of_stock.asc()).all()
+    return [_serialize_prediction(db, p) for p in preds]
+
+
+@router.get("/{prediction_id}", response_model=PredictionOut)
+def get_prediction(
+    prediction_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    p = db.query(Prediction).filter(Prediction.id == prediction_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Prediction not found")
+    return _serialize_prediction(db, p)

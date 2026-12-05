@@ -1,0 +1,162 @@
+import os
+import tempfile
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.database.base import Base
+from app.database.session import get_db
+from app.main import app
+from app.utils.seed import seed_database
+
+
+@pytest.fixture(scope="module")
+def client():
+    fd, db_path = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    test_url = f"sqlite:///{db_path}"
+    engine = create_engine(test_url, connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    db = TestingSessionLocal()
+    seed_database(db, force_reset=False)
+    db.close()
+
+    def override_get_db():
+        s = TestingSessionLocal()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+    engine.dispose()
+    if os.path.exists(db_path):
+        os.remove(db_path)
+
+
+def _login(client: TestClient, email: str, password: str) -> dict:
+    resp = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert resp.status_code == 200
+    token = resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_security_auth_and_rbac(client: TestClient):
+    # Unauthenticated access rejected
+    assert client.get("/api/dashboard/summary").status_code == 401
+
+    # Invalid credentials rejected
+    bad = client.post("/api/auth/login", json={"email": "network@medisaarthi.ai", "password": "WrongPassword"})
+    assert bad.status_code == 401
+
+    # SQL injection attempt in email rejected safely
+    sqli = client.post("/api/auth/login", json={"email": "admin@x.com' OR 1=1--", "password": "x"})
+    assert sqli.status_code == 422  # Pydantic EmailStr validation
+
+    # Facility Manager (Facility A) cannot access Facility B directly
+    fm_headers = _login(client, "manager.a@medisaarthi.ai", "Facility@1234")
+    cross_fac = client.get("/api/facilities/2", headers=fm_headers)
+    assert cross_fac.status_code == 403
+
+    # Facility Manager cannot approve transfers
+    transfers = client.get("/api/transfers", headers=fm_headers).json()
+    if transfers:
+        t_id = transfers[0]["id"]
+        unauth_approve = client.post(f"/api/transfers/{t_id}/approve", headers=fm_headers)
+        assert unauth_approve.status_code == 403
+
+
+def test_end_to_end_redistribution_and_procurement_workflow(client: TestClient):
+    net_headers = _login(client, "network@medisaarthi.ai", "Network@1234")
+
+    # 1. Run stockout predictions
+    preds_resp = client.post("/api/predictions/run", json={}, headers=net_headers)
+    assert preds_resp.status_code == 200
+    preds = preds_resp.json()
+    assert len(preds) > 0
+
+    # Verify Medicine X at Facility A is Critical/High
+    med_x_fac_a = [p for p in preds if p["medicine_code"] == "MED-X" and p["facility_id"] == 1]
+    assert len(med_x_fac_a) == 1
+    assert med_x_fac_a[0]["risk_level"] in ("Critical", "High")
+
+    # 2. Run redistribution analysis
+    redist_resp = client.post("/api/redistribution/analyze", json={}, headers=net_headers)
+    assert redist_resp.status_code == 200
+    proposals = redist_resp.json()
+    med_x_props = [p for p in proposals if p["medicine_id"] == med_x_fac_a[0]["medicine_id"] and p["destination_facility_id"] == 1]
+    assert len(med_x_props) >= 1
+    prop = med_x_props[0]
+    assert prop["donor_stock_after"] >= prop["donor_safety_stock"]
+
+    # 3. Create, Approve, Dispatch, Receive transfer
+    create_t = client.post(
+        "/api/transfers",
+        json={
+            "source_facility_id": prop["source_facility_id"],
+            "destination_facility_id": prop["destination_facility_id"],
+            "medicine_id": prop["medicine_id"],
+            "batch_id": prop["batch_id"],
+            "quantity": 15,
+            "transportation_time_days": 0.5,
+        },
+        headers=net_headers,
+    )
+    assert create_t.status_code == 201
+    t_id = create_t.json()["id"]
+
+    # Approve
+    app_t = client.post(f"/api/transfers/{t_id}/approve", headers=net_headers)
+    assert app_t.status_code == 200
+    assert app_t.json()["status"] == "approved"
+
+    # Duplicate approval must fail
+    dup_app = client.post(f"/api/transfers/{t_id}/approve", headers=net_headers)
+    assert dup_app.status_code == 400
+
+    # Dispatch & Receive
+    disp_t = client.post(f"/api/transfers/{t_id}/dispatch", headers=net_headers)
+    assert disp_t.status_code == 200
+    assert disp_t.json()["status"] == "in_transit"
+
+    recv_t = client.post(f"/api/transfers/{t_id}/receive", headers=net_headers)
+    assert recv_t.status_code == 200
+    assert recv_t.json()["status"] == "completed"
+
+    # 4. Run procurement analysis & verify no duplicates
+    proc1 = client.post("/api/procurement/analyze", json={"planning_period_days": 30}, headers=net_headers)
+    assert proc1.status_code == 200
+    proc2 = client.post("/api/procurement/analyze", json={"planning_period_days": 30}, headers=net_headers)
+    assert proc2.status_code == 200
+    all_procs = client.get("/api/procurement/recommendations", headers=net_headers).json()
+    keys = [(p["facility_id"], p["medicine_id"], p["status"]) for p in all_procs if p["status"] == "pending"]
+    assert len(keys) == len(set(keys))
+
+    # 5. What-If Simulation
+    sim = client.post(
+        "/api/simulation/run",
+        json={"facility_id": 1, "medicine_id": 1, "demand_multiplier_pct": 30},
+        headers=net_headers,
+    )
+    assert sim.status_code == 200
+    assert sim.json()["simulated"]["daily_demand"] > sim.json()["original"]["daily_demand"]
+
+    # 6. AI Decision Assistant
+    chat = client.post(
+        "/api/assistant/chat",
+        json={"question": "Which medicines may run out in the next seven days?"},
+        headers=net_headers,
+    )
+    assert chat.status_code == 200
+    assert "answer" in chat.json()
+
+    # 7. Audit logs recorded
+    logs = client.get("/api/audit-logs", headers=net_headers).json()
+    assert any(l["action"] == "TRANSFER_COMPLETED" for l in logs)

@@ -1,0 +1,126 @@
+from typing import List, Optional
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.orm import Session
+
+from app.core.permissions import (
+    ROLE_FACILITY_MANAGER,
+    ROLE_NETWORK_ADMIN,
+    ROLE_SYSTEM_ADMIN,
+    get_current_user,
+    is_network_wide_role,
+    require_roles,
+)
+from app.database.session import get_db
+from app.models import Facility, Medicine, MedicineBatch, Transfer, User
+from app.schemas import TransferCreate, TransferOut
+from app.services.transfer_service import (
+    approve_transfer,
+    create_transfer_proposal,
+    dispatch_transfer,
+    receive_transfer,
+    reject_transfer,
+)
+
+router = APIRouter(prefix="/api/transfers", tags=["Transfers"])
+
+
+def _serialize_transfer(db: Session, t: Transfer) -> TransferOut:
+    src = db.query(Facility).filter(Facility.id == t.source_facility_id).first()
+    dst = db.query(Facility).filter(Facility.id == t.destination_facility_id).first()
+    med = db.query(Medicine).filter(Medicine.id == t.medicine_id).first()
+    batch = db.query(MedicineBatch).filter(MedicineBatch.id == t.batch_id).first()
+    return TransferOut(
+        id=t.id,
+        source_facility_id=t.source_facility_id,
+        source_facility_name=src.facility_name if src else "Unknown",
+        destination_facility_id=t.destination_facility_id,
+        destination_facility_name=dst.facility_name if dst else "Unknown",
+        medicine_id=t.medicine_id,
+        medicine_name=med.medicine_name if med else "Unknown",
+        batch_id=t.batch_id,
+        batch_number=batch.batch_number if batch else "Unknown",
+        quantity=t.quantity,
+        transportation_time_days=t.transportation_time_days,
+        status=t.status,
+        proposed_by=t.proposed_by,
+        approved_by=t.approved_by,
+        approved_at=t.approved_at,
+        created_at=t.created_at,
+    )
+
+
+@router.get("", response_model=List[TransferOut])
+def list_transfers(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    q = db.query(Transfer)
+    if not is_network_wide_role(current_user) and current_user.facility_id:
+        q = q.filter(
+            (Transfer.source_facility_id == current_user.facility_id)
+            | (Transfer.destination_facility_id == current_user.facility_id)
+        )
+    if status_filter:
+        q = q.filter(Transfer.status == status_filter)
+    rows = q.order_by(Transfer.id.desc()).all()
+    return [_serialize_transfer(db, t) for t in rows]
+
+
+@router.post("", response_model=TransferOut, status_code=status.HTTP_201_CREATED)
+def propose_transfer(
+    payload: TransferCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    t = create_transfer_proposal(
+        db=db,
+        source_facility_id=payload.source_facility_id,
+        destination_facility_id=payload.destination_facility_id,
+        medicine_id=payload.medicine_id,
+        batch_id=payload.batch_id,
+        quantity=payload.quantity,
+        transportation_time_days=payload.transportation_time_days,
+        proposed_by=current_user.id,
+    )
+    return _serialize_transfer(db, t)
+
+
+@router.post("/{transfer_id}/approve", response_model=TransferOut)
+def approve(
+    transfer_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles([ROLE_SYSTEM_ADMIN, ROLE_NETWORK_ADMIN])),
+):
+    t = approve_transfer(db, transfer_id, current_user.id)
+    return _serialize_transfer(db, t)
+
+
+@router.post("/{transfer_id}/reject", response_model=TransferOut)
+def reject(
+    transfer_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles([ROLE_SYSTEM_ADMIN, ROLE_NETWORK_ADMIN])),
+):
+    t = reject_transfer(db, transfer_id, current_user.id)
+    return _serialize_transfer(db, t)
+
+
+@router.post("/{transfer_id}/dispatch", response_model=TransferOut)
+def dispatch(
+    transfer_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles([ROLE_SYSTEM_ADMIN, ROLE_NETWORK_ADMIN, ROLE_FACILITY_MANAGER])),
+):
+    t = dispatch_transfer(db, transfer_id, current_user.id)
+    return _serialize_transfer(db, t)
+
+
+@router.post("/{transfer_id}/receive", response_model=TransferOut)
+def receive(
+    transfer_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles([ROLE_SYSTEM_ADMIN, ROLE_NETWORK_ADMIN, ROLE_FACILITY_MANAGER])),
+):
+    t = receive_transfer(db, transfer_id, current_user.id)
+    return _serialize_transfer(db, t)

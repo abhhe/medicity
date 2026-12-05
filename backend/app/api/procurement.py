@@ -1,0 +1,282 @@
+from datetime import date, timedelta
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session
+
+from app.core.permissions import (
+    ROLE_NETWORK_ADMIN,
+    ROLE_PROCUREMENT_OFFICER,
+    ROLE_SYSTEM_ADMIN,
+    get_current_user,
+    is_network_wide_role,
+    require_roles,
+)
+from app.database.session import get_db
+from app.models import (
+    Facility,
+    Inventory,
+    Medicine,
+    MedicineBatch,
+    PurchaseOrder,
+    Recommendation,
+    Supplier,
+    User,
+)
+from app.schemas import (
+    ProcurementAnalyzeRequest,
+    ProcurementRecommendationOut,
+    PurchaseOrderCreate,
+    PurchaseOrderOut,
+    SupplierCreate,
+    SupplierOut,
+)
+from app.services.intelligence_service import analyze_procurement, get_average_lead_time
+from app.utils.audit import log_audit
+
+router = APIRouter(tags=["Procurement & Suppliers"])
+
+
+def _serialize_proc_rec(db: Session, r: Recommendation, lead_time: int) -> ProcurementRecommendationOut:
+    fac = db.query(Facility).filter(Facility.id == r.facility_id).first()
+    med = db.query(Medicine).filter(Medicine.id == r.medicine_id).first()
+    return ProcurementRecommendationOut(
+        id=r.id,
+        facility_id=r.facility_id,
+        facility_name=fac.facility_name if fac else "Unknown",
+        medicine_id=r.medicine_id,
+        medicine_name=med.medicine_name if med else "Unknown",
+        medicine_code=med.medicine_code if med else "",
+        recommended_quantity=r.recommended_quantity,
+        required_by_date=r.required_by_date,
+        lead_time_days=lead_time,
+        urgency=r.priority,
+        estimated_cost=r.estimated_cost,
+        explanation=r.explanation,
+        status=r.status,
+        created_at=r.created_at,
+    )
+
+
+@router.post("/api/procurement/analyze", response_model=List[ProcurementRecommendationOut])
+def run_procurement_analysis(
+    payload: ProcurementAnalyzeRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    fac_id = payload.facility_id
+    if not is_network_wide_role(current_user) and current_user.facility_id:
+        fac_id = current_user.facility_id
+    recs = analyze_procurement(
+        db,
+        facility_id=fac_id,
+        medicine_id=payload.medicine_id,
+        planning_period_days=payload.planning_period_days,
+    )
+    lt = get_average_lead_time(db)
+    log_audit(
+        db,
+        current_user.id,
+        "PROCUREMENT_ANALYZED",
+        "recommendation",
+        None,
+        f"Generated/updated {len(recs)} procurement recommendations ({payload.planning_period_days}d horizon).",
+    )
+    db.commit()
+    return [_serialize_proc_rec(db, r, lt) for r in recs]
+
+
+@router.get("/api/procurement/recommendations", response_model=List[ProcurementRecommendationOut])
+def list_procurement_recommendations(
+    facility_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not is_network_wide_role(current_user) and current_user.facility_id:
+        facility_id = current_user.facility_id
+    q = db.query(Recommendation).filter(Recommendation.recommendation_type == "procurement")
+    if facility_id is not None:
+        q = q.filter(Recommendation.facility_id == facility_id)
+    recs = q.order_by(Recommendation.id.desc()).all()
+    lt = get_average_lead_time(db)
+    return [_serialize_proc_rec(db, r, lt) for r in recs]
+
+
+@router.post("/api/procurement/recommendations/{rec_id}/approve", response_model=ProcurementRecommendationOut)
+def approve_procurement_rec(
+    rec_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles([ROLE_SYSTEM_ADMIN, ROLE_NETWORK_ADMIN, ROLE_PROCUREMENT_OFFICER])),
+):
+    rec = db.query(Recommendation).filter(
+        Recommendation.id == rec_id,
+        Recommendation.recommendation_type == "procurement",
+    ).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Procurement recommendation not found")
+    rec.status = "approved"
+    log_audit(db, current_user.id, "PROCUREMENT_APPROVED", "recommendation", rec.id, f"Approved procurement recommendation #{rec.id} ({rec.recommended_quantity} units).")
+    db.commit()
+    db.refresh(rec)
+    return _serialize_proc_rec(db, rec, get_average_lead_time(db))
+
+
+@router.post("/api/procurement/recommendations/{rec_id}/reject", response_model=ProcurementRecommendationOut)
+def reject_procurement_rec(
+    rec_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles([ROLE_SYSTEM_ADMIN, ROLE_NETWORK_ADMIN, ROLE_PROCUREMENT_OFFICER])),
+):
+    rec = db.query(Recommendation).filter(
+        Recommendation.id == rec_id,
+        Recommendation.recommendation_type == "procurement",
+    ).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Procurement recommendation not found")
+    rec.status = "rejected"
+    log_audit(db, current_user.id, "PROCUREMENT_REJECTED", "recommendation", rec.id, f"Rejected procurement recommendation #{rec.id}.")
+    db.commit()
+    db.refresh(rec)
+    return _serialize_proc_rec(db, rec, get_average_lead_time(db))
+
+
+@router.get("/api/suppliers", response_model=List[SupplierOut])
+def list_suppliers(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    return db.query(Supplier).order_by(Supplier.id.asc()).all()
+
+
+@router.post("/api/suppliers", response_model=SupplierOut, status_code=status.HTTP_201_CREATED)
+def create_supplier(
+    payload: SupplierCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles([ROLE_SYSTEM_ADMIN, ROLE_PROCUREMENT_OFFICER])),
+):
+    sup = Supplier(**payload.model_dump())
+    db.add(sup)
+    db.flush()
+    log_audit(db, current_user.id, "SUPPLIER_CREATED", "supplier", sup.id, f"Added supplier {sup.supplier_name}.")
+    db.commit()
+    db.refresh(sup)
+    return sup
+
+
+@router.get("/api/purchase-orders", response_model=List[PurchaseOrderOut])
+def list_purchase_orders(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    q = db.query(PurchaseOrder)
+    if not is_network_wide_role(current_user) and current_user.facility_id:
+        q = q.filter(PurchaseOrder.facility_id == current_user.facility_id)
+    pos = q.order_by(PurchaseOrder.id.desc()).all()
+    out = []
+    for po in pos:
+        fac = db.query(Facility).filter(Facility.id == po.facility_id).first()
+        sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).first()
+        med = db.query(Medicine).filter(Medicine.id == po.medicine_id).first()
+        out.append(
+            PurchaseOrderOut(
+                id=po.id,
+                facility_id=po.facility_id,
+                facility_name=fac.facility_name if fac else "Unknown",
+                supplier_id=po.supplier_id,
+                supplier_name=sup.supplier_name if sup else "Unknown",
+                medicine_id=po.medicine_id,
+                medicine_name=med.medicine_name if med else "Unknown",
+                quantity=po.quantity,
+                order_date=po.order_date,
+                expected_delivery_date=po.expected_delivery_date,
+                status=po.status,
+                approved_by=po.approved_by,
+                created_at=po.created_at,
+            )
+        )
+    return out
+
+
+@router.post("/api/purchase-orders", response_model=PurchaseOrderOut, status_code=status.HTTP_201_CREATED)
+def create_purchase_order(
+    payload: PurchaseOrderCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles([ROLE_SYSTEM_ADMIN, ROLE_NETWORK_ADMIN, ROLE_PROCUREMENT_OFFICER])),
+):
+    sup = db.query(Supplier).filter(Supplier.id == payload.supplier_id).first()
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+
+    o_date = payload.order_date or date.today()
+    exp_date = payload.expected_delivery_date or (o_date + timedelta(days=sup.average_lead_time_days))
+
+    po = PurchaseOrder(
+        facility_id=payload.facility_id,
+        supplier_id=payload.supplier_id,
+        medicine_id=payload.medicine_id,
+        quantity=payload.quantity,
+        order_date=o_date,
+        expected_delivery_date=exp_date,
+        status="confirmed",
+        approved_by=current_user.id,
+    )
+    db.add(po)
+    db.flush()
+    log_audit(db, current_user.id, "PO_CREATED", "purchase_order", po.id, f"Created PO #{po.id} for {po.quantity} units.")
+    db.commit()
+    db.refresh(po)
+
+    fac = db.query(Facility).filter(Facility.id == po.facility_id).first()
+    med = db.query(Medicine).filter(Medicine.id == po.medicine_id).first()
+    return PurchaseOrderOut(
+        id=po.id,
+        facility_id=po.facility_id,
+        facility_name=fac.facility_name if fac else "Unknown",
+        supplier_id=po.supplier_id,
+        supplier_name=sup.supplier_name,
+        medicine_id=po.medicine_id,
+        medicine_name=med.medicine_name if med else "Unknown",
+        quantity=po.quantity,
+        order_date=po.order_date,
+        expected_delivery_date=po.expected_delivery_date,
+        status=po.status,
+        approved_by=po.approved_by,
+        created_at=po.created_at,
+    )
+
+
+@router.post("/api/purchase-orders/{po_id}/receive")
+def receive_purchase_order(
+    po_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
+    if not po:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+    if po.status == "received":
+        raise HTTPException(status_code=400, detail="Purchase order already received")
+
+    inv = (
+        db.query(Inventory)
+        .filter(Inventory.facility_id == po.facility_id, Inventory.medicine_id == po.medicine_id)
+        .first()
+    )
+    if not inv:
+        inv = Inventory(facility_id=po.facility_id, medicine_id=po.medicine_id, total_quantity=0, reserved_quantity=0)
+        db.add(inv)
+        db.flush()
+
+    inv.total_quantity += po.quantity
+    med = db.query(Medicine).filter(Medicine.id == po.medicine_id).first()
+    db.add(
+        MedicineBatch(
+            inventory_id=inv.id,
+            batch_number=f"PO-{po.id}-{date.today().strftime('%Y%m%d')}",
+            quantity=po.quantity,
+            manufacturing_date=date.today() - timedelta(days=30),
+            expiry_date=date.today() + timedelta(days=365),
+            storage_requirements=med.storage_requirements if med else "Room Temperature (15-25C)",
+        )
+    )
+    po.status = "received"
+    log_audit(db, current_user.id, "PO_RECEIVED", "purchase_order", po.id, f"Received PO #{po.id} (+{po.quantity} units).")
+    db.commit()
+    return {"status": "received", "purchase_order_id": po.id}

@@ -1,0 +1,158 @@
+import React, { useState } from 'react';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowLeftRight,
+  BarChart3,
+  Bot,
+  Boxes,
+  Building2,
+  CalendarClock,
+  FlaskConical,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Pill,
+  Settings,
+  ShoppingCart,
+  Sliders,
+  Truck,
+  Users,
+  X,
+} from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
+
+export const DashboardLayout: React.FC = () => {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const navItems = [
+    { to: '/', label: 'Central Dashboard', icon: LayoutDashboard },
+    { to: '/predictions', label: 'Stockout Predictions', icon: Activity },
+    { to: '/redistribution', label: 'Smart Redistribution', icon: ArrowLeftRight },
+    { to: '/transfers', label: 'Transfer Management', icon: Truck },
+    { to: '/procurement', label: 'Procurement Planning', icon: ShoppingCart },
+    { to: '/expiry', label: 'Batch & Expiry (FEFO)', icon: CalendarClock },
+    { to: '/simulation', label: 'What-If Simulation', icon: Sliders },
+    { to: '/assistant', label: 'AI Decision Assistant', icon: Bot },
+    { to: '/facilities', label: 'Facilities', icon: Building2 },
+    { to: '/medicines', label: 'Medicine Catalogue', icon: Pill },
+    { to: '/inventory', label: 'Inventory', icon: Boxes },
+    { to: '/reports', label: 'Analytics & Reports', icon: BarChart3 },
+    { to: '/alerts', label: 'Alerts & Audit', icon: AlertTriangle },
+    ...(user?.role === 'System Administrator'
+      ? [{ to: '/users', label: 'User Management', icon: Users }]
+      : []),
+    { to: '/settings', label: 'Settings', icon: Settings },
+  ];
+
+  const handleLogout = () => {
+    logout();
+    navigate('/login');
+  };
+
+  return (
+    <div className="min-h-screen flex bg-slate-50">
+      {/* Mobile backdrop */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-slate-900/50 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 w-64 bg-navy-900 text-slate-100 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex items-center justify-between px-5 py-4 border-b border-navy-800">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-sky-500 flex items-center justify-center text-white font-bold">
+              <FlaskConical className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="font-bold text-base tracking-tight text-white block leading-tight">
+                MediSaarthi AI
+              </span>
+              <span className="text-[11px] text-slate-400">Supply Intelligence</span>
+            </div>
+          </div>
+          <button
+            className="lg:hidden text-slate-400 hover:text-white"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Close navigation"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.to === '/'}
+                onClick={() => setSidebarOpen(false)}
+                className={({ isActive }) =>
+                  `flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                    isActive
+                      ? 'bg-navy-700 text-white shadow-sm'
+                      : 'text-slate-300 hover:bg-navy-800 hover:text-white'
+                  }`
+                }
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </NavLink>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-navy-800 bg-navy-900/80">
+          <div className="mb-3">
+            <p className="text-xs font-semibold text-white truncate">{user?.full_name}</p>
+            <p className="text-[11px] text-sky-300 truncate">{user?.role}</p>
+          </div>
+          <button
+            onClick={handleLogout}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium bg-navy-800 hover:bg-navy-700 text-slate-200 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Sign Out
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between sticky top-0 z-20">
+          <div className="flex items-center gap-3">
+            <button
+              className="lg:hidden p-1.5 rounded-md text-slate-600 hover:bg-slate-100"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open navigation"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+              Simulated Healthcare Network Data (Demo Mode)
+            </span>
+          </div>
+          <div className="text-xs text-slate-500 hidden sm:block">
+            Logged in as <span className="font-semibold text-slate-700">{user?.email}</span>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  );
+};
