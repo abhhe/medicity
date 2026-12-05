@@ -6,11 +6,11 @@
 
 ## 1. Backend Test Suite (Pytest)
 - **Command**: `cd backend; .\.venv\Scripts\python.exe -m pytest -v`
-- **Total Executed**: 13
-- **Passed**: 13
+- **Total Executed**: 17
+- **Passed**: 17
 - **Failed**: 0
 - **Skipped**: 0
-- **Duration**: 103.00s
+- **Duration**: 72.05s
 
 | Test Name | Result | Coverage |
 |---|---|---|
@@ -27,6 +27,10 @@
 | `test_medicine_y_no_donor_procurement_and_po_lifecycle` | PASSED | Scenario 2 MED-Y no-donor procurement, PO creation & receipt |
 | `test_root_favicon_docs_and_spa_routes` | PASSED | `/`, `/favicon.ico`, `/docs`, `/api/*` 404 |
 | `test_crud_alerts_csv_export_and_demo_reset` | PASSED | Facility CRUD, alert resolve, CSV export, demo reset |
+| `test_worker_session_lifecycle_and_idempotency` | PASSED | Dedicated `SessionLocal` open/close & idempotent skip |
+| `test_worker_prevents_duplicate_concurrent_jobs` | PASSED | Rejects concurrent duplicate warmup triggers |
+| `test_worker_failure_retry_and_terminal_failure_state` | PASSED | Retry recovery & honest `failed` state on persistent error |
+| `test_lifespan_startup_does_not_block_on_empty_predictions` | PASSED | `lifespan` ready in `<2s` with empty `Prediction` table |
 
 ## 2. Frontend Test Suite (Vitest + React Testing Library)
 - **Command**: `cd frontend; npm test`
@@ -34,7 +38,7 @@
 - **Passed**: 7
 - **Failed**: 0
 - **Skipped**: 0
-- **Duration**: 3.89s
+- **Duration**: 6.71s
 
 | Test Name | Result | Coverage |
 |---|---|---|

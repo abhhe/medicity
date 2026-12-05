@@ -43,3 +43,8 @@
   - Converted all 15 page imports in `App.tsx` to `React.lazy` + `Suspense`.
 - **Why**: Completes missing operational controls and reduces main JS bundle from `850.30 kB` to `349.12 kB` (`110.93 kB` gzipped) with zero Vite chunk warnings.
 - **Verification**: `npm test` (3/3 passed) and `npm run build` (`tsc && vite build`, exit code 0).
+
+## 6. Bounded Background Prediction Warmup (Render Startup Fix)
+- **Files Changed**: `backend/app/services/prediction_worker.py` (new), `backend/app/main.py`, `backend/app/api/dashboard.py`, `backend/app/api/predictions.py`, `backend/tests/test_prediction_worker.py` (new)
+- **What Changed**: Replaced synchronous `run_predictions(db)` in `lifespan` and `dashboard_summary` with a bounded single-thread `PredictionBackgroundWorker` that opens/closes its own `SessionLocal()`, prevents duplicate concurrent jobs, retries transient failures up to 2 times, exposes `GET /api/predictions/status`, and shuts down cleanly.
+- **Verification**: `lifespan` ready time reduced from `18.12s` to `1.22s` on empty DB; `17/17` Pytest and `7/7` Vitest tests passed.

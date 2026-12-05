@@ -10,6 +10,7 @@ from app.ml.forecasting import forecast_daily_demand
 from app.models import ConsumptionHistory, Facility, Inventory, Medicine, Prediction, User
 from app.schemas import PredictionOut, PredictionRunRequest
 from app.services.intelligence_service import get_usable_stock, run_predictions
+from app.services.prediction_worker import prediction_worker
 from app.utils.audit import log_audit
 from app.utils.queries import resolve_facility_scope
 
@@ -93,6 +94,17 @@ def list_predictions(
 
     preds = q.order_by(Prediction.days_of_stock.asc()).all()
     return [_serialize_prediction(db, p) for p in preds]
+
+
+@router.get("/status")
+def prediction_warmup_status(
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    """Return background prediction warmup status and persisted prediction count."""
+    status_info = prediction_worker.get_status()
+    status_info["persisted_predictions"] = db.query(Prediction).count()
+    return status_info
 
 
 @router.get("/{prediction_id}", response_model=PredictionOut)

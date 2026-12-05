@@ -32,7 +32,7 @@ from app.core.security import limiter
 from app.database.base import Base
 from app.database.session import SessionLocal, engine, get_db
 from app.models import Prediction
-from app.services.intelligence_service import run_predictions
+from app.services.prediction_worker import prediction_worker
 from app.utils.seed import seed_database
 
 settings = get_settings()
@@ -42,6 +42,7 @@ logger = logging.getLogger("medisaarthi")
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # Ensure tables exist in local dev if alembic wasn't run manually, then seed if empty
+    needs_warmup = False
     try:
         if settings.ENVIRONMENT == "production" and settings.SECRET_KEY.startswith("dev-insecure"):
             logger.critical("SECURITY WARNING: Default development SECRET_KEY is active in production!")
@@ -49,13 +50,18 @@ async def lifespan(_app: FastAPI):
         db = SessionLocal()
         try:
             seed_database(db, force_reset=False)
-            if db.query(Prediction).count() == 0:
-                run_predictions(db)
+            needs_warmup = db.query(Prediction).count() == 0
         finally:
             db.close()
     except Exception:
         logger.exception("Error during application startup initialization")
+
+    if needs_warmup:
+        prediction_worker.trigger()
+
     yield
+
+    prediction_worker.shutdown(timeout=2.0)
 
 
 app = FastAPI(

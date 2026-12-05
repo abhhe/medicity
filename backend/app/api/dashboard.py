@@ -19,7 +19,8 @@ from app.models import (
     Transfer,
     User,
 )
-from app.services.intelligence_service import get_expiry_overview, run_predictions
+from app.services.intelligence_service import get_expiry_overview
+from app.services.prediction_worker import prediction_worker
 from app.utils.queries import resolve_facility_scope
 
 router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
@@ -34,7 +35,7 @@ def dashboard_summary(
     facility_id = resolve_facility_scope(current_user, facility_id)
 
     if db.query(Prediction).count() == 0:
-        run_predictions(db)
+        prediction_worker.trigger()
 
     fac_q = db.query(Facility).filter(Facility.is_active.is_(True))
     if facility_id is not None:
@@ -98,6 +99,7 @@ def dashboard_summary(
         "pending_procurement_recommendations": pending_procurement_count,
         "estimated_shortages_preventable": pending_redistribution_count + completed_or_approved_transfers,
         "expiry_breakdown": expiry_info["counts"],
+        "predictions_warmup_status": prediction_worker.get_status()["status"],
         "is_simulated_data": True,
     }
 
