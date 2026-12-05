@@ -42,6 +42,22 @@ export const PredictionsPage: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [riskFilter, setRiskFilter] = useState('');
+  const [compareData, setCompareData] = useState<{
+    prediction_id: number;
+    selected_model: string;
+    history_days: number;
+    confidence_note: string;
+    models: { model: string; mae: number | null; rmse: number | null }[];
+  } | null>(null);
+
+  const handleCompare = async (id: number) => {
+    try {
+      const res = await api.get(`/api/predictions/${id}/compare`);
+      setCompareData(res.data);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  };
 
   const loadPredictions = useCallback(async () => {
     setLoading(true);
@@ -147,6 +163,7 @@ export const PredictionsPage: React.FC = () => {
                   <th className="py-3 px-4">Risk</th>
                   <th className="py-3 px-4">Selected Model &amp; Metrics</th>
                   <th className="py-3 px-4">Contributing Factors</th>
+                  <th className="py-3 px-4 text-right">Compare</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
@@ -185,12 +202,53 @@ export const PredictionsPage: React.FC = () => {
                     <td className="py-3 px-4 text-xs text-slate-600 max-w-xs">
                       {p.contributing_factors}
                     </td>
+                    <td className="py-3 px-4 text-right">
+                      <Button size="sm" variant="outline" onClick={() => handleCompare(p.id)}>
+                        Compare
+                      </Button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         </Card>
+      )}
+
+      {compareData && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <Card className="max-w-lg w-full p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-semibold text-slate-900">ML Model Validation Comparison</h3>
+              <Button size="sm" variant="outline" onClick={() => setCompareData(null)}>
+                Close
+              </Button>
+            </div>
+            <p className="text-xs text-slate-600">
+              History: <strong>{compareData.history_days} days</strong> · Selected:{' '}
+              <strong>{compareData.selected_model}</strong>
+            </p>
+            <p className="text-xs text-slate-500">{compareData.confidence_note}</p>
+            <table className="w-full text-left border-collapse text-sm">
+              <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">
+                <tr>
+                  <th className="py-2 px-3">Model</th>
+                  <th className="py-2 px-3">MAE</th>
+                  <th className="py-2 px-3">RMSE</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {compareData.models.map((m) => (
+                  <tr key={m.model} className={m.model === compareData.selected_model ? 'bg-navy-50/70 font-semibold' : ''}>
+                    <td className="py-2 px-3">{m.model}</td>
+                    <td className="py-2 px-3 font-mono text-xs">{m.mae ?? 'N/A'}</td>
+                    <td className="py-2 px-3 font-mono text-xs">{m.rmse ?? 'N/A'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Card>
+        </div>
       )}
     </div>
   );

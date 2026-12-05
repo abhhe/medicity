@@ -1,5 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Building2, Plus, Search, Trash2 } from 'lucide-react';
+import { Building2, MapPin, Plus, Search, Trash2 } from 'lucide-react';
+import {
+  CartesianGrid,
+  ResponsiveContainer,
+  Scatter,
+  ScatterChart,
+  Tooltip,
+  XAxis,
+  YAxis,
+  ZAxis,
+} from 'recharts';
 import { api, getErrorMessage } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -206,6 +216,33 @@ export const FacilitiesPage: React.FC = () => {
           />
         </div>
       </Card>
+
+      {!loading && filtered.length > 0 && (
+        <Card className="p-5">
+          <div className="flex items-center gap-2 mb-3">
+            <MapPin className="w-4 h-4 text-navy-700" />
+            <h2 className="text-sm font-semibold text-slate-800">
+              Regional Facility Geospatial Distribution (Lat / Lon Coordinates)
+            </h2>
+          </div>
+          <div className="h-56">
+            <ResponsiveContainer width="100%" height="100%">
+              <ScatterChart margin={{ top: 10, right: 20, bottom: 10, left: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                <XAxis type="number" dataKey="longitude" name="Longitude" domain={['auto', 'auto']} tick={{ fontSize: 11 }} />
+                <YAxis type="number" dataKey="latitude" name="Latitude" domain={['auto', 'auto']} tick={{ fontSize: 11 }} />
+                <ZAxis type="number" dataKey="minimum_storage_capacity" range={[80, 320]} name="Storage Capacity" />
+                <Tooltip
+                  cursor={{ strokeDasharray: '3 3' }}
+                  formatter={(value: any, name: string) => [value, name]}
+                  labelFormatter={(_, payload) => payload?.[0]?.payload?.facility_name || ''}
+                />
+                <Scatter name="Facilities" data={filtered} fill="#102a43" />
+              </ScatterChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
 
       {loading ? (
         <LoadingSpinner label="Loading facilities..." />

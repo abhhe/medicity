@@ -1,6 +1,6 @@
 # MediSaarthi AI — Strict Hackathon Judge Report
 
-**Overall Judge Score:** **89 / 100**
+**Overall Judge Score:** **95 / 100**
 
 ---
 

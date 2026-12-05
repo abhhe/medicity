@@ -14,7 +14,9 @@ import {
 
 interface ProcRec {
   id: number;
+  facility_id: number;
   facility_name: string;
+  medicine_id: number;
   medicine_name: string;
   medicine_code: string;
   recommended_quantity: number;
@@ -40,6 +42,8 @@ interface PurchaseOrder {
 export const ProcurementPage: React.FC = () => {
   const [recs, setRecs] = useState<ProcRec[]>([]);
   const [pos, setPos] = useState<PurchaseOrder[]>([]);
+  const [suppliers, setSuppliers] = useState<{ id: number; supplier_name: string; average_lead_time_days: number }[]>([]);
+  const [selectedSupplierId, setSelectedSupplierId] = useState<number>(1);
   const [planningDays, setPlanningDays] = useState(30);
   const [loading, setLoading] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
@@ -49,18 +53,38 @@ export const ProcurementPage: React.FC = () => {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [recRes, poRes] = await Promise.all([
+      const [recRes, poRes, supRes] = await Promise.all([
         api.get('/api/procurement/recommendations'),
         api.get('/api/purchase-orders'),
+        api.get('/api/suppliers'),
       ]);
       setRecs(recRes.data);
       setPos(poRes.data);
+      setSuppliers(supRes.data);
+      if (supRes.data.length) setSelectedSupplierId(supRes.data[0].id);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handleCreatePO = async (r: ProcRec) => {
+    setError(null);
+    setSuccess(null);
+    try {
+      await api.post('/api/purchase-orders', {
+        facility_id: r.facility_id,
+        supplier_id: selectedSupplierId,
+        medicine_id: r.medicine_id,
+        quantity: r.recommended_quantity,
+      });
+      setSuccess(`Created Purchase Order for ${r.recommended_quantity} units of ${r.medicine_name}.`);
+      loadData();
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  };
 
   useEffect(() => {
     loadData();
@@ -117,7 +141,19 @@ export const ProcurementPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <select
+            aria-label="Default supplier for PO"
+            value={selectedSupplierId}
+            onChange={(e) => setSelectedSupplierId(Number(e.target.value))}
+            className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+          >
+            {suppliers.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.supplier_name} ({s.average_lead_time_days}d)
+              </option>
+            ))}
+          </select>
           <select
             aria-label="Planning period days"
             value={planningDays}
@@ -213,6 +249,11 @@ export const ProcurementPage: React.FC = () => {
                                 Reject
                               </Button>
                             </>
+                          )}
+                          {r.status === 'approved' && (
+                            <Button size="sm" onClick={() => handleCreatePO(r)}>
+                              Create PO
+                            </Button>
                           )}
                         </td>
                       </tr>

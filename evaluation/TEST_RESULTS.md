@@ -6,11 +6,11 @@
 
 ## 1. Backend Test Suite (Pytest)
 - **Command**: `cd backend; .\.venv\Scripts\python.exe -m pytest -v`
-- **Total Executed**: 10
-- **Passed**: 10
+- **Total Executed**: 11
+- **Passed**: 11
 - **Failed**: 0
 - **Skipped**: 0
-- **Duration**: 55.25s
+- **Duration**: 41.84s
 
 | Test Name | Result | Coverage |
 |---|---|---|
@@ -24,14 +24,15 @@
 | `test_end_to_end_redistribution_and_procurement_workflow` | PASSED | Predictions -> Redistribution -> Transfer Approve/Dispatch/Receive -> Procurement -> Simulation -> Assistant -> Audit |
 | `test_inventory_batch_reconciliation_and_transfer_guards` | PASSED | Zero qty, same-facility guard, FEFO consumption deduction & PUT reconciliation |
 | `test_health_and_prediction_model_comparison` | PASSED | `/health` 200 & simulated DB outage 503, `/api/predictions/{id}/compare` |
+| `test_medicine_y_no_donor_procurement_and_po_lifecycle` | PASSED | Scenario 2 MED-Y no-donor procurement, PO creation & receipt |
 
 ## 2. Frontend Test Suite (Vitest + React Testing Library)
 - **Command**: `cd frontend; npm test`
-- **Total Executed**: 3
-- **Passed**: 3
+- **Total Executed**: 4
+- **Passed**: 4
 - **Failed**: 0
 - **Skipped**: 0
-- **Duration**: 6.61s
+- **Duration**: 2.93s
 
 | Test Name | Result | Coverage |
 |---|---|---|

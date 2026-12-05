@@ -247,3 +247,47 @@ def test_health_and_prediction_model_comparison(client: TestClient):
     assert comp.status_code == 200
     assert "selected_model" in comp.json()
     assert "models" in comp.json()
+
+
+def test_medicine_y_no_donor_procurement_and_po_lifecycle(client: TestClient):
+    net_headers = _login(client, "network@medisaarthi.ai", "Network@1234")
+    proc_headers = _login(client, "procurement@medisaarthi.ai", "Procure@1234")
+
+    # Medicine Y (id=2) has no safe donor surplus -> redistribution returns 0 proposals for MED-Y
+    redist_y = client.post("/api/redistribution/analyze", json={"medicine_id": 2}, headers=net_headers)
+    assert redist_y.status_code == 200
+    assert len(redist_y.json()) == 0
+
+    # Procurement analysis recommends purchasing MED-Y for Facility A (id=1)
+    proc_y = client.post(
+        "/api/procurement/analyze",
+        json={"facility_id": 1, "medicine_id": 2, "planning_period_days": 30},
+        headers=proc_headers,
+    )
+    assert proc_y.status_code == 200
+    recs = proc_y.json()
+    assert len(recs) == 1
+    rec = recs[0]
+    assert rec["recommended_quantity"] > 0
+
+    # Approve procurement recommendation & create PO
+    app_rec = client.post(f"/api/procurement/recommendations/{rec['id']}/approve", headers=proc_headers)
+    assert app_rec.status_code == 200
+    assert app_rec.json()["status"] == "approved"
+
+    po_res = client.post(
+        "/api/purchase-orders",
+        json={
+            "facility_id": 1,
+            "supplier_id": 1,
+            "medicine_id": 2,
+            "quantity": rec["recommended_quantity"],
+        },
+        headers=proc_headers,
+    )
+    assert po_res.status_code == 201
+    po_id = po_res.json()["id"]
+
+    recv_po = client.post(f"/api/purchase-orders/{po_id}/receive", headers=proc_headers)
+    assert recv_po.status_code == 200
+    assert recv_po.json()["status"] == "received"

@@ -2,6 +2,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '../contexts/AuthContext';
+import { DashboardLayout } from '../layouts/DashboardLayout';
 import { LoginPage } from '../pages/LoginPage';
 import { Badge, ConfirmDialog, ErrorBanner, StatCard } from '../components/UI';
 import { api } from '../services/api';
@@ -65,5 +66,33 @@ describe('MediSaarthi AI Frontend', () => {
     expect(screen.getByText('Network timeout')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders DashboardLayout with Back button and sidebar navigation', () => {
+    window.localStorage.setItem(
+      'medisaarthi_user',
+      JSON.stringify({
+        id: 1,
+        full_name: 'Priya Nair',
+        email: 'network@medisaarthi.ai',
+        role: 'Network Administrator',
+        facility_id: null,
+        is_active: true,
+      })
+    );
+    window.localStorage.setItem('medisaarthi_token', 'test-token');
+
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/predictions']}>
+          <DashboardLayout />
+        </MemoryRouter>
+      </AuthProvider>
+    );
+
+    expect(screen.getByRole('button', { name: /go back/i })).toBeInTheDocument();
+    expect(screen.getByText('Central Dashboard')).toBeInTheDocument();
+    expect(screen.getByText('What-If Simulation')).toBeInTheDocument();
+    window.localStorage.clear();
   });
 });
