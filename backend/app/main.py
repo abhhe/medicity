@@ -131,6 +131,14 @@ if _HAS_FRONTEND and (FRONTEND_DIST / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
 
 
+@app.middleware("http")
+async def add_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/assets/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+    return response
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 async def favicon():
     for name in ("favicon.ico", "favicon.svg"):

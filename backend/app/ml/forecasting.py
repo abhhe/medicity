@@ -2,7 +2,6 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
-import pandas as pd
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 
@@ -17,18 +16,25 @@ class ForecastModelResult:
     model_comparison: List[Dict[str, Optional[float]]]
 
 
-def _build_lag_features(series: pd.Series) -> Tuple[pd.DataFrame, pd.Series]:
-    df = pd.DataFrame({"y": series.astype(float).values})
-    df["lag_1"] = df["y"].shift(1)
-    df["lag_3"] = df["y"].shift(3)
-    df["lag_7"] = df["y"].shift(7)
-    df["roll_7"] = df["y"].shift(1).rolling(window=7).mean()
-    df["roll_14"] = df["y"].shift(1).rolling(window=14).mean()
-    df["trend_idx"] = np.arange(len(df), dtype=float)
-    df = df.dropna().reset_index(drop=True)
-    X = df[["lag_1", "lag_3", "lag_7", "roll_7", "roll_14", "trend_idx"]]
-    y = df["y"]
-    return X, y
+def _build_lag_features(y: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    n = len(y)
+    if n <= 14:
+        return np.empty((0, 6), dtype=float), np.empty(0, dtype=float)
+    csum = np.empty(n + 1, dtype=float)
+    csum[0] = 0.0
+    np.cumsum(y, out=csum[1:])
+    idx = np.arange(14, n)
+    X = np.column_stack(
+        (
+            y[idx - 1],
+            y[idx - 3],
+            y[idx - 7],
+            (csum[idx] - csum[idx - 7]) / 7.0,
+            (csum[idx] - csum[idx - 14]) / 14.0,
+            idx.astype(float),
+        )
+    )
+    return X, y[idx]
 
 
 def forecast_daily_demand(daily_quantities: List[int]) -> ForecastModelResult:
@@ -50,18 +56,18 @@ def forecast_daily_demand(daily_quantities: List[int]) -> ForecastModelResult:
             model_comparison=[],
         )
 
-    series = pd.Series(daily_quantities, dtype=float)
-    recent_window = series.tail(min(14, len(series)))
-    ma_pred = float(max(0.0, recent_window.mean()))
+    series = np.asarray(daily_quantities, dtype=float)
+    n = len(series)
+    ma_pred = float(max(0.0, series[-min(14, n):].mean()))
 
-    if len(series) < 21:
+    if n < 21:
         return ForecastModelResult(
             predicted_daily_demand=round(ma_pred, 2),
             model_name="Moving Average (Baseline)",
             mae=None,
             rmse=None,
             confidence_note=(
-                f"Insufficient historical data for ML training ({len(series)} days < 21 required); "
+                f"Insufficient historical data for ML training ({n} days < 21 required); "
                 "using transparent Moving Average baseline."
             ),
             model_comparison=[
@@ -84,8 +90,8 @@ def forecast_daily_demand(daily_quantities: List[int]) -> ForecastModelResult:
 
     # Time-based chronological split (80% train, 20% test) - NO random shuffling
     split_idx = max(4, int(len(X) * 0.8))
-    X_train, X_test = X.iloc[:split_idx], X.iloc[split_idx:]
-    y_train, y_test = y.iloc[:split_idx], y.iloc[split_idx:]
+    X_train, X_test = X[:split_idx], X[split_idx:]
+    y_train, y_test = y[:split_idx], y[split_idx:]
 
     if len(X_test) == 0:
         return ForecastModelResult(
@@ -97,31 +103,31 @@ def forecast_daily_demand(daily_quantities: List[int]) -> ForecastModelResult:
             model_comparison=[],
         )
 
-    # 1. Moving Average Baseline evaluation on test set (using roll_7 feature)
-    ma_test_preds = X_test["roll_7"].values
+    # 1. Moving Average Baseline evaluation on test set (using roll_7 feature at col 3)
+    ma_test_preds = X_test[:, 3]
     ma_mae = float(mean_absolute_error(y_test, ma_test_preds))
     ma_rmse = float(root_mean_squared_error(y_test, ma_test_preds))
 
+    roll_7_last = float(series[-7:].mean())
     candidates: List[Tuple[str, float, float, float]] = [
-        ("Moving Average (Baseline)", ma_mae, ma_rmse, float(series.tail(7).mean()))
+        ("Moving Average (Baseline)", ma_mae, ma_rmse, roll_7_last)
     ]
 
     # Latest feature row for next-day prediction
-    latest_row = pd.DataFrame(
-        [
-            {
-                "lag_1": float(series.iloc[-1]),
-                "lag_3": float(series.iloc[-3]),
-                "lag_7": float(series.iloc[-7]),
-                "roll_7": float(series.tail(7).mean()),
-                "roll_14": float(series.tail(14).mean()),
-                "trend_idx": float(len(series)),
-            }
-        ]
+    latest_row = np.array(
+        [[
+            float(series[-1]),
+            float(series[-3]),
+            float(series[-7]),
+            roll_7_last,
+            float(series[-14:].mean()),
+            float(n),
+        ]],
+        dtype=float,
     )
 
     # 2. Random Forest Regressor
-    rf = RandomForestRegressor(n_estimators=15, max_depth=4, random_state=42)
+    rf = RandomForestRegressor(n_estimators=10, max_depth=4, random_state=42)
     rf.fit(X_train, y_train)
     rf_test_preds = rf.predict(X_test)
     rf_mae = float(mean_absolute_error(y_test, rf_test_preds))
@@ -130,7 +136,7 @@ def forecast_daily_demand(daily_quantities: List[int]) -> ForecastModelResult:
     candidates.append(("Random Forest Regressor", rf_mae, rf_rmse, rf_next))
 
     # 3. Gradient Boosting Regressor
-    gb = GradientBoostingRegressor(n_estimators=15, max_depth=3, learning_rate=0.1, random_state=42)
+    gb = GradientBoostingRegressor(n_estimators=10, max_depth=3, learning_rate=0.1, random_state=42)
     gb.fit(X_train, y_train)
     gb_test_preds = gb.predict(X_test)
     gb_mae = float(mean_absolute_error(y_test, gb_test_preds))
