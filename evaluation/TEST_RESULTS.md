@@ -34,11 +34,11 @@
 
 ## 2. Frontend Test Suite (Vitest + React Testing Library)
 - **Command**: `cd frontend; npm test`
-- **Total Executed**: 7
-- **Passed**: 7
+- **Total Executed**: 9
+- **Passed**: 9
 - **Failed**: 0
 - **Skipped**: 0
-- **Duration**: 6.71s
+- **Duration**: 4.86s
 
 | Test Name | Result | Coverage |
 |---|---|---|

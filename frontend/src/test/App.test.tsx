@@ -4,8 +4,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '../contexts/AuthContext';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { AssistantPage } from '../pages/AssistantPage';
+import { DashboardPage } from '../pages/DashboardPage';
 import { LoginPage } from '../pages/LoginPage';
 import { ProcurementPage } from '../pages/ProcurementPage';
+import { RedistributionPage } from '../pages/RedistributionPage';
 import { SimulationPage } from '../pages/SimulationPage';
 import { TransfersPage } from '../pages/TransfersPage';
 import { Badge, ConfirmDialog, ErrorBanner, StatCard } from '../components/UI';
@@ -240,5 +242,76 @@ describe('MediSaarthi AI Frontend', () => {
       expect(screen.getByText('Intelligent Procurement Planning')).toBeInTheDocument();
     });
     window.localStorage.clear();
+  });
+
+  it('renders DashboardPage KPIs and background warmup banner', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async (url: string) => {
+      if (url.includes('/api/dashboard/summary')) {
+        return {
+          data: {
+            total_facilities: 12,
+            total_medicines: 32,
+            total_inventory_units: 39945,
+            critical_stockout_risks: 15,
+            approaching_expiry_batches: 10,
+            facilities_with_surplus: 6,
+            pending_redistribution_proposals: 8,
+            pending_procurement_recommendations: 3,
+            estimated_shortages_preventable: 8,
+            expiry_breakdown: { Expired: 2, Critical: 1, 'Approaching Expiry': 7, Safe: 100 },
+            predictions_warmup_status: 'running',
+          },
+        };
+      }
+      if (url.includes('/api/dashboard/activity')) {
+        return { data: { recent_alerts: [], recent_audit_logs: [] } };
+      }
+      return { data: [] };
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Central Command Dashboard')).toBeInTheDocument();
+      expect(screen.getByText(/Initial ML demand forecasting is warming up/i)).toBeInTheDocument();
+    });
+  });
+
+  it('renders RedistributionPage with unmatched critical shortages fallback', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async (url: string) => {
+      if (url.includes('/api/redistribution/recommendations')) {
+        return { data: [] };
+      }
+      if (url.includes('/api/predictions')) {
+        return {
+          data: [
+            {
+              id: 2,
+              facility_id: 1,
+              facility_name: 'Facility A',
+              medicine_id: 2,
+              medicine_name: 'Medicine Y',
+              days_of_stock: 1.3,
+            },
+          ],
+        };
+      }
+      return { data: [] };
+    });
+
+    render(
+      <MemoryRouter>
+        <RedistributionPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Critical Shortages Without Safe Network Donor/i)).toBeInTheDocument();
+      expect(screen.getByText('Medicine Y')).toBeInTheDocument();
+    });
   });
 });

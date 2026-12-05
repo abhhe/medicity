@@ -108,7 +108,10 @@ export const ErrorBanner: React.FC<{ message: string; onDismiss?: () => void }> 
   message,
   onDismiss,
 }) => (
-  <div className="flex items-center justify-between gap-3 p-3.5 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm">
+  <div
+    role="alert"
+    className="flex items-center justify-between gap-3 p-3.5 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm"
+  >
     <div className="flex items-center gap-2">
       <AlertCircle className="w-4 h-4 shrink-0" />
       <span>{message}</span>
@@ -125,7 +128,11 @@ export const SuccessBanner: React.FC<{ message: string; onDismiss?: () => void }
   message,
   onDismiss,
 }) => (
-  <div className="flex items-center justify-between gap-3 p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">
+  <div
+    role="status"
+    aria-live="polite"
+    className="flex items-center justify-between gap-3 p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm"
+  >
     <div className="flex items-center gap-2">
       <CheckCircle2 className="w-4 h-4 shrink-0" />
       <span>{message}</span>
