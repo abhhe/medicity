@@ -62,12 +62,14 @@ def dashboard_summary(
     )
 
     # Facilities with surplus (> safety_stock * 1.5 on at least one medicine)
-    surplus_fac_ids = set()
-    for inv in db.query(Inventory).join(Medicine).all():
-        if facility_id is not None and inv.facility_id != facility_id:
-            continue
-        if inv.total_quantity - inv.reserved_quantity > inv.medicine.minimum_safety_stock * 1.5:
-            surplus_fac_ids.add(inv.facility_id)
+    surplus_q = (
+        db.query(func.count(func.distinct(Inventory.facility_id)))
+        .join(Medicine)
+        .filter((Inventory.total_quantity - Inventory.reserved_quantity) > (Medicine.minimum_safety_stock * 1.5))
+    )
+    if facility_id is not None:
+        surplus_q = surplus_q.filter(Inventory.facility_id == facility_id)
+    facilities_with_surplus = int(surplus_q.scalar() or 0)
 
     pending_redist = db.query(Recommendation).filter(
         Recommendation.recommendation_type == "redistribution",
@@ -94,7 +96,7 @@ def dashboard_summary(
         "total_inventory_units": total_inventory_units,
         "critical_stockout_risks": critical_stockout_count,
         "approaching_expiry_batches": approaching_expiry_count,
-        "facilities_with_surplus": len(surplus_fac_ids),
+        "facilities_with_surplus": facilities_with_surplus,
         "pending_redistribution_proposals": pending_redistribution_count,
         "pending_procurement_recommendations": pending_procurement_count,
         "estimated_shortages_preventable": pending_redistribution_count + completed_or_approved_transfers,

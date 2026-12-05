@@ -9,7 +9,7 @@ from app.core.permissions import get_current_user
 from app.database.session import get_db
 from app.models import Facility, Inventory, Medicine, MedicineBatch, Recommendation, User
 from app.schemas import RedistributionAnalyzeRequest, RedistributionProposalOut
-from app.services.intelligence_service import analyze_redistribution, get_usable_stock
+from app.services.intelligence_service import analyze_redistribution, get_usable_stock_map
 from app.utils.audit import log_audit
 from app.utils.queries import get_facility_and_medicine_maps
 
@@ -48,27 +48,37 @@ def get_redistribution_recommendations(
 
     ref_date = date.today()
     fac_map, med_map = get_facility_and_medicine_maps(db)
+    batch_ids = [r.batch_id for r in recs if r.batch_id is not None]
+    batch_map = (
+        {b.id: b for b in db.query(MedicineBatch).filter(MedicineBatch.id.in_(batch_ids)).all()}
+        if batch_ids
+        else {}
+    )
+    fac_ids = list({fid for r in recs for fid in (r.source_facility_id, r.facility_id) if fid is not None})
+    med_ids = list({r.medicine_id for r in recs})
+    invs = (
+        db.query(Inventory)
+        .filter(Inventory.facility_id.in_(fac_ids), Inventory.medicine_id.in_(med_ids))
+        .all()
+        if fac_ids and med_ids
+        else []
+    )
+    inv_map = {(inv.facility_id, inv.medicine_id): inv for inv in invs}
+    usable_map = get_usable_stock_map(db, invs, ref_date)
+
     out: List[RedistributionProposalOut] = []
     for r in recs:
         src = fac_map.get(r.source_facility_id) if r.source_facility_id else None
         dst = fac_map.get(r.facility_id)
         med = med_map.get(r.medicine_id)
-        batch = db.query(MedicineBatch).filter(MedicineBatch.id == r.batch_id).first()
+        batch = batch_map.get(r.batch_id) if r.batch_id else None
         if not (src and dst and med and batch):
             continue
 
-        src_inv = (
-            db.query(Inventory)
-            .filter(Inventory.facility_id == src.id, Inventory.medicine_id == med.id)
-            .first()
-        )
-        dst_inv = (
-            db.query(Inventory)
-            .filter(Inventory.facility_id == dst.id, Inventory.medicine_id == med.id)
-            .first()
-        )
-        d_before = get_usable_stock(db, src_inv, ref_date) if src_inv else 0
-        r_before = get_usable_stock(db, dst_inv, ref_date) if dst_inv else 0
+        src_inv = inv_map.get((src.id, med.id))
+        dst_inv = inv_map.get((dst.id, med.id))
+        d_before = usable_map.get(src_inv.id, 0) if src_inv else 0
+        r_before = usable_map.get(dst_inv.id, 0) if dst_inv else 0
         dist_km = haversine_km(src.latitude, src.longitude, dst.latitude, dst.longitude)
         t_days = estimate_transport_days(dist_km)
         days_exp = (batch.expiry_date - ref_date).days

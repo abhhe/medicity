@@ -1,8 +1,8 @@
 from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
-from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy import case, func
+from sqlalchemy.orm import Session, joinedload
 
 from app.algorithms.expiry import analyze_fefo_batches, classify_expiry_category
 from app.algorithms.optimization import (
@@ -41,6 +41,35 @@ def get_usable_stock(db: Session, inv: Inventory, ref_date: date) -> int:
         non_expired_qty = sum(b.quantity for b in batches if b.expiry_date > ref_date)
         return max(0, non_expired_qty - inv.reserved_quantity)
     return max(0, inv.total_quantity - inv.reserved_quantity)
+
+
+def get_usable_stock_map(db: Session, inventories: List[Inventory], ref_date: date) -> Dict[int, int]:
+    """Compute usable stock for a list of Inventory rows in a single aggregate query."""
+    if not inventories:
+        return {}
+    inv_ids = [inv.id for inv in inventories]
+    rows = (
+        db.query(
+            MedicineBatch.inventory_id,
+            func.count(MedicineBatch.id),
+            func.coalesce(
+                func.sum(case((MedicineBatch.expiry_date > ref_date, MedicineBatch.quantity), else_=0)),
+                0,
+            ),
+        )
+        .filter(MedicineBatch.inventory_id.in_(inv_ids))
+        .group_by(MedicineBatch.inventory_id)
+        .all()
+    )
+    batch_stats = {inv_id: (cnt, int(non_exp or 0)) for inv_id, cnt, non_exp in rows}
+    result: Dict[int, int] = {}
+    for inv in inventories:
+        stats = batch_stats.get(inv.id)
+        if stats and stats[0] > 0:
+            result[inv.id] = max(0, stats[1] - inv.reserved_quantity)
+        else:
+            result[inv.id] = max(0, inv.total_quantity - inv.reserved_quantity)
+    return result
 
 
 def get_average_lead_time(db: Session) -> int:
@@ -83,9 +112,15 @@ def run_predictions(
     ref_date = date.today()
     lead_time = get_average_lead_time(db)
 
-    query = db.query(Inventory).join(Facility).join(Medicine).filter(
-        Facility.is_active.is_(True),
-        Medicine.is_active.is_(True),
+    query = (
+        db.query(Inventory)
+        .join(Facility)
+        .join(Medicine)
+        .options(joinedload(Inventory.facility), joinedload(Inventory.medicine))
+        .filter(
+            Facility.is_active.is_(True),
+            Medicine.is_active.is_(True),
+        )
     )
     if facility_id is not None:
         query = query.filter(Inventory.facility_id == facility_id)
@@ -93,13 +128,68 @@ def run_predictions(
         query = query.filter(Inventory.medicine_id == medicine_id)
 
     inventories = query.all()
+    if not inventories:
+        return []
+
+    usable_map = get_usable_stock_map(db, inventories, ref_date)
+
+    # Bulk-load consumption history
+    cons_q = db.query(
+        ConsumptionHistory.facility_id,
+        ConsumptionHistory.medicine_id,
+        ConsumptionHistory.quantity_consumed,
+    )
+    if facility_id is not None:
+        cons_q = cons_q.filter(ConsumptionHistory.facility_id == facility_id)
+    if medicine_id is not None:
+        cons_q = cons_q.filter(ConsumptionHistory.medicine_id == medicine_id)
+    cons_rows = cons_q.order_by(ConsumptionHistory.consumption_date.asc()).all()
+    series_map: Dict[Tuple[int, int], List[int]] = {}
+    for fid, mid, qty in cons_rows:
+        series_map.setdefault((fid, mid), []).append(qty)
+
+    # Bulk-load incoming confirmed/approved POs
+    po_q = db.query(PurchaseOrder).filter(
+        PurchaseOrder.status.in_(["confirmed", "approved"]),
+        PurchaseOrder.expected_delivery_date >= ref_date,
+    )
+    if facility_id is not None:
+        po_q = po_q.filter(PurchaseOrder.facility_id == facility_id)
+    if medicine_id is not None:
+        po_q = po_q.filter(PurchaseOrder.medicine_id == medicine_id)
+    incoming_map: Dict[Tuple[int, int], List[IncomingStock]] = {}
+    for po in po_q.all():
+        incoming_map.setdefault((po.facility_id, po.medicine_id), []).append(
+            IncomingStock(delivery_date=po.expected_delivery_date, quantity=po.quantity)
+        )
+
+    # Bulk-load existing predictions & unresolved stockout alerts
+    pred_q = db.query(Prediction)
+    alert_q = db.query(Alert.facility_id, Alert.medicine_id).filter(
+        Alert.alert_type == "stockout_risk",
+        Alert.is_resolved.is_(False),
+    )
+    if facility_id is not None:
+        pred_q = pred_q.filter(Prediction.facility_id == facility_id)
+        alert_q = alert_q.filter(Alert.facility_id == facility_id)
+    if medicine_id is not None:
+        pred_q = pred_q.filter(Prediction.medicine_id == medicine_id)
+        alert_q = alert_q.filter(Alert.medicine_id == medicine_id)
+
+    pred_map: Dict[Tuple[int, int], Prediction] = {
+        (p.facility_id, p.medicine_id): p for p in pred_q.all()
+    }
+    unresolved_alerts = {(fid, mid) for fid, mid in alert_q.all()}
+
     generated: List[Prediction] = []
+    now = datetime.now(timezone.utc)
 
     for inv in inventories:
-        series = _get_consumption_series(db, inv.facility_id, inv.medicine_id)
+        key = (inv.facility_id, inv.medicine_id)
+        series = series_map.get(key, [])
         forecast = forecast_daily_demand(series)
-        usable = get_usable_stock(db, inv, ref_date)
-        incoming = _get_incoming_orders(db, inv.facility_id, inv.medicine_id, ref_date)
+        usable = usable_map.get(inv.id, 0)
+        incoming = incoming_map.get(key, [])
 
         stockout = evaluate_stockout(
             usable_stock=usable,
@@ -112,19 +202,11 @@ def run_predictions(
         )
 
         # Upsert latest prediction per (facility_id, medicine_id)
-        existing = (
-            db.query(Prediction)
-            .filter(
-                Prediction.facility_id == inv.facility_id,
-                Prediction.medicine_id == inv.medicine_id,
-            )
-            .first()
-        )
-        if existing:
-            pred = existing
-        else:
+        pred = pred_map.get(key)
+        if pred is None:
             pred = Prediction(facility_id=inv.facility_id, medicine_id=inv.medicine_id)
             db.add(pred)
+            pred_map[key] = pred
 
         pred.predicted_daily_demand = stockout.average_daily_demand
         pred.days_of_stock = stockout.days_of_stock
@@ -136,45 +218,45 @@ def run_predictions(
         pred.reorder_point = stockout.reorder_point
         pred.confidence_note = forecast.confidence_note
         pred.contributing_factors = stockout.contributing_factors
-        pred.generated_at = datetime.now(timezone.utc)
+        pred.generated_at = now
         generated.append(pred)
 
-        if stockout.risk_level in ("Critical", "High"):
-            existing_alert = (
-                db.query(Alert)
-                .filter(
-                    Alert.facility_id == inv.facility_id,
-                    Alert.medicine_id == inv.medicine_id,
-                    Alert.alert_type == "stockout_risk",
-                    Alert.is_resolved.is_(False),
+        if stockout.risk_level in ("Critical", "High") and key not in unresolved_alerts:
+            unresolved_alerts.add(key)
+            db.add(
+                Alert(
+                    facility_id=inv.facility_id,
+                    medicine_id=inv.medicine_id,
+                    alert_type="stockout_risk",
+                    severity=stockout.risk_level.lower(),
+                    title=f"{stockout.risk_level} Stockout Risk: {inv.medicine.medicine_name} at {inv.facility.facility_code}",
+                    message=(
+                        f"Usable stock: {usable} {inv.medicine.unit} | "
+                        f"Demand: {stockout.average_daily_demand}/day | DOS: {stockout.days_of_stock} days."
+                    ),
+                    is_resolved=False,
                 )
-                .first()
             )
-            if not existing_alert:
-                db.add(
-                    Alert(
-                        facility_id=inv.facility_id,
-                        medicine_id=inv.medicine_id,
-                        alert_type="stockout_risk",
-                        severity=stockout.risk_level.lower(),
-                        title=f"{stockout.risk_level} Stockout Risk: {inv.medicine.medicine_name} at {inv.facility.facility_code}",
-                        message=(
-                            f"Usable stock: {usable} {inv.medicine.unit} | "
-                            f"Demand: {stockout.average_daily_demand}/day | DOS: {stockout.days_of_stock} days."
-                        ),
-                        is_resolved=False,
-                    )
-                )
 
     db.commit()
-    for p in generated:
-        db.refresh(p)
+    pred_ids = [p.id for p in generated if p.id is not None]
+    if pred_ids:
+        return db.query(Prediction).filter(Prediction.id.in_(pred_ids)).all()
     return generated
 
 
 def get_expiry_overview(db: Session, facility_id: Optional[int] = None) -> Dict:
     ref_date = date.today()
-    query = db.query(MedicineBatch).join(Inventory).join(Facility).join(Medicine)
+    query = (
+        db.query(MedicineBatch)
+        .join(Inventory)
+        .join(Facility)
+        .join(Medicine)
+        .options(
+            joinedload(MedicineBatch.inventory).joinedload(Inventory.facility),
+            joinedload(MedicineBatch.inventory).joinedload(Inventory.medicine),
+        )
+    )
     if facility_id is not None:
         query = query.filter(Inventory.facility_id == facility_id)
 
@@ -183,6 +265,13 @@ def get_expiry_overview(db: Session, facility_id: Optional[int] = None) -> Dict:
     units = {"Expired": 0, "Critical": 0, "Approaching Expiry": 0, "Safe": 0}
     at_risk_items = []
 
+    pred_q = db.query(Prediction.facility_id, Prediction.medicine_id, Prediction.predicted_daily_demand)
+    if facility_id is not None:
+        pred_q = pred_q.filter(Prediction.facility_id == facility_id)
+    demand_map: Dict[Tuple[int, int], float] = {
+        (fid, mid): demand for fid, mid, demand in pred_q.all()
+    }
+
     # Group by inventory for FEFO analysis
     by_inv: Dict[int, List[MedicineBatch]] = {}
     for b in batches:
@@ -190,15 +279,7 @@ def get_expiry_overview(db: Session, facility_id: Optional[int] = None) -> Dict:
 
     for inv_id, inv_batches in by_inv.items():
         inv = inv_batches[0].inventory
-        pred = (
-            db.query(Prediction)
-            .filter(
-                Prediction.facility_id == inv.facility_id,
-                Prediction.medicine_id == inv.medicine_id,
-            )
-            .first()
-        )
-        daily_demand = pred.predicted_daily_demand if pred else 2.0
+        daily_demand = demand_map.get((inv.facility_id, inv.medicine_id), 2.0)
 
         batch_dicts = [
             {
@@ -265,28 +346,55 @@ def analyze_redistribution(
         del_q = del_q.filter(Recommendation.medicine_id == req.medicine_id)
     del_q.delete(synchronize_session=False)
 
+    all_inventories_q = (
+        db.query(Inventory)
+        .join(Facility)
+        .options(joinedload(Inventory.facility))
+        .filter(Facility.is_active.is_(True))
+    )
+    if req.medicine_id is not None:
+        all_inventories_q = all_inventories_q.filter(Inventory.medicine_id == req.medicine_id)
+    all_inventories = all_inventories_q.all()
+
+    usable_map = get_usable_stock_map(db, all_inventories, ref_date)
+
+    pred_q = db.query(Prediction)
+    if req.medicine_id is not None:
+        pred_q = pred_q.filter(Prediction.medicine_id == req.medicine_id)
+    pred_map: Dict[Tuple[int, int], Prediction] = {
+        (p.facility_id, p.medicine_id): p for p in pred_q.all()
+    }
+
+    inv_ids = [inv.id for inv in all_inventories]
+    batches_by_inv: Dict[int, List[MedicineBatch]] = {}
+    if inv_ids:
+        all_batches = (
+            db.query(MedicineBatch)
+            .filter(
+                MedicineBatch.inventory_id.in_(inv_ids),
+                MedicineBatch.quantity > 0,
+                MedicineBatch.expiry_date > ref_date,
+            )
+            .order_by(MedicineBatch.expiry_date.asc())
+            .all()
+        )
+        for b in all_batches:
+            batches_by_inv.setdefault(b.inventory_id, []).append(b)
+
+    invs_by_med: Dict[int, List[Inventory]] = {}
+    for inv in all_inventories:
+        invs_by_med.setdefault(inv.medicine_id, []).append(inv)
+
     all_proposals: List[RedistributionProposalOut] = []
 
     for med in medicines:
-        inventories = (
-            db.query(Inventory)
-            .join(Facility)
-            .filter(Inventory.medicine_id == med.id, Facility.is_active.is_(True))
-            .all()
-        )
+        inventories = invs_by_med.get(med.id, [])
         donors: List[DonorBatchOption] = []
         receivers: List[ReceiverNeed] = []
 
         for inv in inventories:
-            usable = get_usable_stock(db, inv, ref_date)
-            pred = (
-                db.query(Prediction)
-                .filter(
-                    Prediction.facility_id == inv.facility_id,
-                    Prediction.medicine_id == med.id,
-                )
-                .first()
-            )
+            usable = usable_map.get(inv.id, 0)
+            pred = pred_map.get((inv.facility_id, med.id))
             daily_demand = pred.predicted_daily_demand if pred else 2.0
             risk = pred.risk_level if pred else "Medium"
 
@@ -314,16 +422,7 @@ def analyze_redistribution(
                 reserve_buffer = med.minimum_safety_stock + int(round(daily_demand * 7))
                 eligible_surplus = max(0, usable - reserve_buffer)
                 if eligible_surplus > 0:
-                    batches = (
-                        db.query(MedicineBatch)
-                        .filter(
-                            MedicineBatch.inventory_id == inv.id,
-                            MedicineBatch.quantity > 0,
-                            MedicineBatch.expiry_date > ref_date,
-                        )
-                        .order_by(MedicineBatch.expiry_date.asc())
-                        .all()
-                    )
+                    batches = batches_by_inv.get(inv.id, [])
                     for b in batches:
                         donors.append(
                             DonorBatchOption(
@@ -411,47 +510,75 @@ def analyze_procurement(
     if db.query(Prediction).count() == 0:
         run_predictions(db, facility_id=facility_id, medicine_id=medicine_id)
 
-    inv_q = db.query(Inventory).join(Facility).join(Medicine).filter(
-        Facility.is_active.is_(True),
-        Medicine.is_active.is_(True),
+    inv_q = (
+        db.query(Inventory)
+        .join(Facility)
+        .join(Medicine)
+        .options(joinedload(Inventory.facility), joinedload(Inventory.medicine))
+        .filter(
+            Facility.is_active.is_(True),
+            Medicine.is_active.is_(True),
+        )
     )
     if facility_id is not None:
         inv_q = inv_q.filter(Inventory.facility_id == facility_id)
     if medicine_id is not None:
         inv_q = inv_q.filter(Inventory.medicine_id == medicine_id)
 
+    inventories = inv_q.all()
+    if not inventories:
+        return []
+
+    usable_map = get_usable_stock_map(db, inventories, ref_date)
+
+    pred_q = db.query(Prediction)
+    po_q = db.query(
+        PurchaseOrder.facility_id,
+        PurchaseOrder.medicine_id,
+        func.coalesce(func.sum(PurchaseOrder.quantity), 0),
+    ).filter(PurchaseOrder.status.in_(["pending", "approved", "confirmed"]))
+    tr_q = db.query(
+        Transfer.destination_facility_id,
+        Transfer.medicine_id,
+        func.coalesce(func.sum(Transfer.quantity), 0),
+    ).filter(Transfer.status.in_(["proposed", "approved", "in_transit"]))
+    rec_q = db.query(Recommendation).filter(
+        Recommendation.recommendation_type == "procurement",
+        Recommendation.status == "pending",
+    )
+
+    if facility_id is not None:
+        pred_q = pred_q.filter(Prediction.facility_id == facility_id)
+        po_q = po_q.filter(PurchaseOrder.facility_id == facility_id)
+        tr_q = tr_q.filter(Transfer.destination_facility_id == facility_id)
+        rec_q = rec_q.filter(Recommendation.facility_id == facility_id)
+    if medicine_id is not None:
+        pred_q = pred_q.filter(Prediction.medicine_id == medicine_id)
+        po_q = po_q.filter(PurchaseOrder.medicine_id == medicine_id)
+        tr_q = tr_q.filter(Transfer.medicine_id == medicine_id)
+        rec_q = rec_q.filter(Recommendation.medicine_id == medicine_id)
+
+    pred_map = {(p.facility_id, p.medicine_id): p for p in pred_q.all()}
+    po_map = {
+        (fid, mid): int(qty or 0)
+        for fid, mid, qty in po_q.group_by(PurchaseOrder.facility_id, PurchaseOrder.medicine_id).all()
+    }
+    tr_map = {
+        (fid, mid): int(qty or 0)
+        for fid, mid, qty in tr_q.group_by(Transfer.destination_facility_id, Transfer.medicine_id).all()
+    }
+    existing_map = {(r.facility_id, r.medicine_id): r for r in rec_q.all()}
+
     results: List[Recommendation] = []
-    for inv in inv_q.all():
-        usable = get_usable_stock(db, inv, ref_date)
-        pred = (
-            db.query(Prediction)
-            .filter(
-                Prediction.facility_id == inv.facility_id,
-                Prediction.medicine_id == inv.medicine_id,
-            )
-            .first()
-        )
+    for inv in inventories:
+        key = (inv.facility_id, inv.medicine_id)
+        usable = usable_map.get(inv.id, 0)
+        pred = pred_map.get(key)
         daily_demand = pred.predicted_daily_demand if pred else 2.0
         stockout_date = pred.predicted_stockout_date if pred else None
 
-        incoming_qty = (
-            db.query(func.coalesce(func.sum(PurchaseOrder.quantity), 0))
-            .filter(
-                PurchaseOrder.facility_id == inv.facility_id,
-                PurchaseOrder.medicine_id == inv.medicine_id,
-                PurchaseOrder.status.in_(["pending", "approved", "confirmed"]),
-            )
-            .scalar()
-        )
-        planned_in_transfers = (
-            db.query(func.coalesce(func.sum(Transfer.quantity), 0))
-            .filter(
-                Transfer.destination_facility_id == inv.facility_id,
-                Transfer.medicine_id == inv.medicine_id,
-                Transfer.status.in_(["proposed", "approved", "in_transit"]),
-            )
-            .scalar()
-        )
+        incoming_qty = po_map.get(key, 0)
+        planned_in_transfers = tr_map.get(key, 0)
 
         plan = calculate_procurement(
             usable_stock=usable,
@@ -459,24 +586,15 @@ def analyze_procurement(
             safety_stock=inv.medicine.minimum_safety_stock,
             lead_time_days=lead_time,
             planning_period_days=planning_period_days,
-            confirmed_incoming_qty=int(incoming_qty or 0),
-            planned_redistribution_in_qty=int(planned_in_transfers or 0),
+            confirmed_incoming_qty=incoming_qty,
+            planned_redistribution_in_qty=planned_in_transfers,
             unit_price=inv.medicine.unit_price,
             ref_date=ref_date,
             predicted_stockout_date=stockout_date,
         )
 
         # Prevent duplicate pending procurement recommendations
-        existing = (
-            db.query(Recommendation)
-            .filter(
-                Recommendation.facility_id == inv.facility_id,
-                Recommendation.medicine_id == inv.medicine_id,
-                Recommendation.recommendation_type == "procurement",
-                Recommendation.status == "pending",
-            )
-            .first()
-        )
+        existing = existing_map.get(key)
 
         if plan.recommended_quantity > 0:
             if existing:
@@ -503,9 +621,11 @@ def analyze_procurement(
         elif existing:
             db.delete(existing)
 
+    db.flush()
+    rec_ids = [r.id for r in results if r.id is not None]
     db.commit()
-    for r in results:
-        db.refresh(r)
+    if rec_ids:
+        return db.query(Recommendation).filter(Recommendation.id.in_(rec_ids)).all()
     return results
 
 
@@ -538,6 +658,13 @@ def run_simulation(db: Session, req: SimulationRequest) -> Optional[SimulationRe
     incoming_qty = sum(o.quantity for o in incoming)
 
     batches = db.query(MedicineBatch).filter(MedicineBatch.inventory_id == inv.id).all()
+    other_invs = (
+        db.query(Inventory)
+        .options(joinedload(Inventory.facility))
+        .filter(Inventory.medicine_id == req.medicine_id, Inventory.facility_id != req.facility_id)
+        .all()
+    )
+    other_usable_map = get_usable_stock_map(db, other_invs, ref_date)
 
     def build_metrics(
         usable: int,
@@ -574,15 +701,10 @@ def run_simulation(db: Session, req: SimulationRequest) -> Optional[SimulationRe
         )
 
         # Check network donors for this medicine
-        other_invs = (
-            db.query(Inventory)
-            .filter(Inventory.medicine_id == req.medicine_id, Inventory.facility_id != req.facility_id)
-            .all()
-        )
         best_donor_name = None
         best_surplus = 0
         for oi in other_invs:
-            o_usable = get_usable_stock(db, oi, ref_date)
+            o_usable = other_usable_map.get(oi.id, 0)
             surplus = max(0, o_usable - inv.medicine.minimum_safety_stock - 10)
             if surplus > best_surplus:
                 best_surplus = surplus

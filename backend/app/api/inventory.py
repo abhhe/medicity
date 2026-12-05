@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.permissions import (
     get_current_user,
@@ -17,15 +17,16 @@ from app.schemas import (
     InventoryOut,
     InventoryUpdate,
 )
-from app.services.intelligence_service import get_usable_stock
+from app.services.intelligence_service import get_usable_stock, get_usable_stock_map
 from app.utils.audit import log_audit
 from app.utils.queries import resolve_facility_scope
 
 router = APIRouter(prefix="/api/inventory", tags=["Inventory"])
 
 
-def _serialize_inventory(db: Session, inv: Inventory) -> InventoryOut:
-    usable = get_usable_stock(db, inv, date.today())
+def _serialize_inventory(db: Session, inv: Inventory, usable: Optional[int] = None) -> InventoryOut:
+    if usable is None:
+        usable = get_usable_stock(db, inv, date.today())
     return InventoryOut(
         id=inv.id,
         facility_id=inv.facility_id,
@@ -52,13 +53,14 @@ def list_inventory(
 ):
     facility_id = resolve_facility_scope(current_user, facility_id)
 
-    q = db.query(Inventory)
+    q = db.query(Inventory).options(joinedload(Inventory.facility), joinedload(Inventory.medicine))
     if facility_id is not None:
         q = q.filter(Inventory.facility_id == facility_id)
     if medicine_id is not None:
         q = q.filter(Inventory.medicine_id == medicine_id)
     rows = q.order_by(Inventory.id.asc()).all()
-    return [_serialize_inventory(db, r) for r in rows]
+    usable_map = get_usable_stock_map(db, rows, date.today())
+    return [_serialize_inventory(db, r, usable_map.get(r.id, 0)) for r in rows]
 
 
 @router.post("", response_model=InventoryOut, status_code=status.HTTP_201_CREATED)

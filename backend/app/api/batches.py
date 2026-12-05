@@ -2,7 +2,7 @@ from datetime import date
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.algorithms.expiry import classify_expiry_category
 from app.core.permissions import (
@@ -48,7 +48,14 @@ def list_batches(
 ):
     facility_id = resolve_facility_scope(current_user, facility_id)
 
-    q = db.query(MedicineBatch).join(Inventory)
+    q = (
+        db.query(MedicineBatch)
+        .join(Inventory)
+        .options(
+            joinedload(MedicineBatch.inventory).joinedload(Inventory.facility),
+            joinedload(MedicineBatch.inventory).joinedload(Inventory.medicine),
+        )
+    )
     if facility_id is not None:
         q = q.filter(Inventory.facility_id == facility_id)
     if medicine_id is not None:

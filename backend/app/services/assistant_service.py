@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.models import Facility, Inventory, Medicine, Prediction, Recommendation
 from app.services.intelligence_service import get_expiry_overview, run_predictions
+from app.utils.queries import get_facility_and_medicine_maps
 
 
 def _gather_context(db: Session, facility_id: Optional[int] = None) -> Dict[str, Any]:
@@ -46,12 +47,14 @@ def _gather_context(db: Session, facility_id: Optional[int] = None) -> Dict[str,
         .all()
     )
 
+    fac_map, med_map = get_facility_and_medicine_maps(db)
+
     return {
         "critical_shortages": [
             {
                 "facility": p.facility_id,
-                "facility_name": db.query(Facility.facility_name).filter(Facility.id == p.facility_id).scalar(),
-                "medicine_name": db.query(Medicine.medicine_name).filter(Medicine.id == p.medicine_id).scalar(),
+                "facility_name": fac_map[p.facility_id].facility_name if p.facility_id in fac_map else "Unknown",
+                "medicine_name": med_map[p.medicine_id].medicine_name if p.medicine_id in med_map else "Unknown",
                 "daily_demand": p.predicted_daily_demand,
                 "days_of_stock": p.days_of_stock,
                 "risk_level": p.risk_level,

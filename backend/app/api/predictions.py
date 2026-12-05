@@ -9,44 +9,62 @@ from app.database.session import get_db
 from app.ml.forecasting import forecast_daily_demand
 from app.models import ConsumptionHistory, Facility, Inventory, Medicine, Prediction, User
 from app.schemas import PredictionOut, PredictionRunRequest
-from app.services.intelligence_service import get_usable_stock, run_predictions
+from app.services.intelligence_service import get_usable_stock, get_usable_stock_map, run_predictions
 from app.services.prediction_worker import prediction_worker
 from app.utils.audit import log_audit
-from app.utils.queries import resolve_facility_scope
+from app.utils.queries import get_facility_and_medicine_maps, resolve_facility_scope
 
 router = APIRouter(prefix="/api/predictions", tags=["Predictions"])
 
 
-def _serialize_prediction(db: Session, p: Prediction) -> PredictionOut:
-    fac = db.query(Facility).filter(Facility.id == p.facility_id).first()
-    med = db.query(Medicine).filter(Medicine.id == p.medicine_id).first()
-    inv = (
+def _serialize_predictions(db: Session, preds: List[Prediction]) -> List[PredictionOut]:
+    if not preds:
+        return []
+    fac_map, med_map = get_facility_and_medicine_maps(db)
+    fac_ids = list({p.facility_id for p in preds})
+    med_ids = list({p.medicine_id for p in preds})
+    invs = (
         db.query(Inventory)
-        .filter(Inventory.facility_id == p.facility_id, Inventory.medicine_id == p.medicine_id)
-        .first()
+        .filter(Inventory.facility_id.in_(fac_ids), Inventory.medicine_id.in_(med_ids))
+        .all()
     )
-    usable = get_usable_stock(db, inv, date.today()) if inv else 0
-    return PredictionOut(
-        id=p.id,
-        facility_id=p.facility_id,
-        facility_name=fac.facility_name if fac else "Unknown",
-        medicine_id=p.medicine_id,
-        medicine_name=med.medicine_name if med else "Unknown",
-        medicine_code=med.medicine_code if med else "",
-        available_stock=usable,
-        safety_stock=med.minimum_safety_stock if med else 0,
-        predicted_daily_demand=p.predicted_daily_demand,
-        days_of_stock=p.days_of_stock,
-        predicted_stockout_date=p.predicted_stockout_date,
-        risk_level=p.risk_level,
-        model_name=p.model_name,
-        mae=p.mae,
-        rmse=p.rmse,
-        reorder_point=p.reorder_point,
-        confidence_note=p.confidence_note,
-        contributing_factors=p.contributing_factors,
-        generated_at=p.generated_at,
-    )
+    inv_map = {(inv.facility_id, inv.medicine_id): inv for inv in invs}
+    usable_map = get_usable_stock_map(db, invs, date.today())
+
+    out: List[PredictionOut] = []
+    for p in preds:
+        fac = fac_map.get(p.facility_id)
+        med = med_map.get(p.medicine_id)
+        inv = inv_map.get((p.facility_id, p.medicine_id))
+        usable = usable_map.get(inv.id, 0) if inv else 0
+        out.append(
+            PredictionOut(
+                id=p.id,
+                facility_id=p.facility_id,
+                facility_name=fac.facility_name if fac else "Unknown",
+                medicine_id=p.medicine_id,
+                medicine_name=med.medicine_name if med else "Unknown",
+                medicine_code=med.medicine_code if med else "",
+                available_stock=usable,
+                safety_stock=med.minimum_safety_stock if med else 0,
+                predicted_daily_demand=p.predicted_daily_demand,
+                days_of_stock=p.days_of_stock,
+                predicted_stockout_date=p.predicted_stockout_date,
+                risk_level=p.risk_level,
+                model_name=p.model_name,
+                mae=p.mae,
+                rmse=p.rmse,
+                reorder_point=p.reorder_point,
+                confidence_note=p.confidence_note,
+                contributing_factors=p.contributing_factors,
+                generated_at=p.generated_at,
+            )
+        )
+    return out
+
+
+def _serialize_prediction(db: Session, p: Prediction) -> PredictionOut:
+    return _serialize_predictions(db, [p])[0]
 
 
 @router.post("/run", response_model=List[PredictionOut])
@@ -67,7 +85,7 @@ def trigger_predictions(
         f"Executed stockout & ML demand forecasting for {len(preds)} facility-medicine pairs.",
     )
     db.commit()
-    return [_serialize_prediction(db, p) for p in preds]
+    return _serialize_predictions(db, preds)
 
 
 @router.get("", response_model=List[PredictionOut])
@@ -93,7 +111,7 @@ def list_predictions(
         q = q.filter(Prediction.risk_level == risk_level)
 
     preds = q.order_by(Prediction.days_of_stock.asc()).all()
-    return [_serialize_prediction(db, p) for p in preds]
+    return _serialize_predictions(db, preds)
 
 
 @router.get("/status")

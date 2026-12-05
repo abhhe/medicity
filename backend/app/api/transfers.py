@@ -30,13 +30,18 @@ def _serialize_transfer(
     t: Transfer,
     fac_map: Optional[dict] = None,
     med_map: Optional[dict] = None,
+    batch_map: Optional[dict] = None,
 ) -> TransferOut:
     if fac_map is None or med_map is None:
         fac_map, med_map = get_facility_and_medicine_maps(db)
     src = fac_map.get(t.source_facility_id)
     dst = fac_map.get(t.destination_facility_id)
     med = med_map.get(t.medicine_id)
-    batch = db.query(MedicineBatch).filter(MedicineBatch.id == t.batch_id).first()
+    batch = (
+        batch_map.get(t.batch_id)
+        if batch_map is not None
+        else db.query(MedicineBatch).filter(MedicineBatch.id == t.batch_id).first()
+    )
     return TransferOut(
         id=t.id,
         source_facility_id=t.source_facility_id,
@@ -73,7 +78,13 @@ def list_transfers(
         q = q.filter(Transfer.status == status_filter)
     rows = q.order_by(Transfer.id.desc()).all()
     fac_map, med_map = get_facility_and_medicine_maps(db)
-    return [_serialize_transfer(db, t, fac_map, med_map) for t in rows]
+    batch_ids = list({t.batch_id for t in rows})
+    batch_map = (
+        {b.id: b for b in db.query(MedicineBatch).filter(MedicineBatch.id.in_(batch_ids)).all()}
+        if batch_ids
+        else {}
+    )
+    return [_serialize_transfer(db, t, fac_map, med_map, batch_map) for t in rows]
 
 
 @router.post("", response_model=TransferOut, status_code=status.HTTP_201_CREATED)
