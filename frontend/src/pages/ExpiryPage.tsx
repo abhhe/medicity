@@ -30,6 +30,12 @@ interface AtRiskBatch {
   storage_requirements: string;
 }
 
+interface InventoryOption {
+  id: number;
+  facility_name: string;
+  medicine_name: string;
+}
+
 export const ExpiryPage: React.FC = () => {
   const [overview, setOverview] = useState<{
     counts: Record<string, number>;
@@ -44,7 +50,7 @@ export const ExpiryPage: React.FC = () => {
   const [success, setSuccess] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AtRiskBatch | null>(null);
   const [showAddBatch, setShowAddBatch] = useState(false);
-  const [inventories, setInventories] = useState<any[]>([]);
+  const [inventories, setInventories] = useState<InventoryOption[]>([]);
   const [batchForm, setBatchForm] = useState({
     inventory_id: '',
     batch_number: '',

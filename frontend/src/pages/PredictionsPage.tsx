@@ -216,10 +216,17 @@ export const PredictionsPage: React.FC = () => {
       )}
 
       {compareData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="compare-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
           <Card className="max-w-lg w-full p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-semibold text-slate-900">ML Model Validation Comparison</h3>
+              <h3 id="compare-modal-title" className="text-lg font-semibold text-slate-900">
+                ML Model Validation Comparison
+              </h3>
               <Button size="sm" variant="outline" onClick={() => setCompareData(null)}>
                 Close
               </Button>

@@ -11,6 +11,7 @@ from app.models import Facility, Inventory, Medicine, MedicineBatch, Recommendat
 from app.schemas import RedistributionAnalyzeRequest, RedistributionProposalOut
 from app.services.intelligence_service import analyze_redistribution, get_usable_stock
 from app.utils.audit import log_audit
+from app.utils.queries import get_facility_and_medicine_maps
 
 router = APIRouter(prefix="/api/redistribution", tags=["Redistribution"])
 
@@ -46,11 +47,12 @@ def get_redistribution_recommendations(
     recs = q.order_by(Recommendation.id.desc()).all()
 
     ref_date = date.today()
+    fac_map, med_map = get_facility_and_medicine_maps(db)
     out: List[RedistributionProposalOut] = []
     for r in recs:
-        src = db.query(Facility).filter(Facility.id == r.source_facility_id).first()
-        dst = db.query(Facility).filter(Facility.id == r.facility_id).first()
-        med = db.query(Medicine).filter(Medicine.id == r.medicine_id).first()
+        src = fac_map.get(r.source_facility_id) if r.source_facility_id else None
+        dst = fac_map.get(r.facility_id)
+        med = med_map.get(r.medicine_id)
         batch = db.query(MedicineBatch).filter(MedicineBatch.id == r.batch_id).first()
         if not (src and dst and med and batch):
             continue

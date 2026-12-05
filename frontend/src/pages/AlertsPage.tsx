@@ -3,9 +3,25 @@ import { CheckCircle2 } from 'lucide-react';
 import { api, getErrorMessage } from '../services/api';
 import { Badge, Button, Card, ErrorBanner, LoadingSpinner, SuccessBanner, riskVariant } from '../components/UI';
 
+interface AlertItem {
+  id: number;
+  severity: string;
+  title: string;
+  message: string;
+  is_resolved: boolean;
+}
+
+interface AuditLogItem {
+  id: number;
+  action: string;
+  entity_type: string;
+  description: string;
+  timestamp: string;
+}
+
 export const AlertsPage: React.FC = () => {
-  const [alerts, setAlerts] = useState<any[]>([]);
-  const [logs, setLogs] = useState<any[]>([]);
+  const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [logs, setLogs] = useState<AuditLogItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);

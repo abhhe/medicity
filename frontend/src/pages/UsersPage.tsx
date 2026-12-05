@@ -3,8 +3,16 @@ import { UserPlus } from 'lucide-react';
 import { api, getErrorMessage } from '../services/api';
 import { Badge, Button, Card, ErrorBanner, LoadingSpinner, SuccessBanner } from '../components/UI';
 
+interface UserRow {
+  id: number;
+  full_name: string;
+  email: string;
+  role: string;
+  is_active: boolean;
+}
+
 export const UsersPage: React.FC = () => {
-  const [users, setUsers] = useState<any[]>([]);
+  const [users, setUsers] = useState<UserRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState<string | null>(null);

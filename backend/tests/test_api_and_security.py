@@ -305,3 +305,42 @@ def test_root_favicon_docs_and_spa_routes(client: TestClient):
 
     unknown_api = client.get("/api/nonexistent-endpoint")
     assert unknown_api.status_code == 404
+
+
+def test_crud_alerts_csv_export_and_demo_reset(client: TestClient):
+    admin_headers = _login(client, "sysadmin@medisaarthi.ai", "Admin@1234")
+
+    # Create & delete facility
+    fac_res = client.post(
+        "/api/facilities",
+        json={
+            "facility_name": "Test Regional Clinic",
+            "facility_code": "FAC-TEST",
+            "facility_type": "Clinic",
+            "address": "123 Health Ave",
+            "latitude": 12.95,
+            "longitude": 77.60,
+            "minimum_storage_capacity": 1500,
+        },
+        headers=admin_headers,
+    )
+    assert fac_res.status_code == 201
+    fac_id = fac_res.json()["id"]
+    assert client.delete(f"/api/facilities/{fac_id}", headers=admin_headers).status_code == 204
+
+    # Resolve an alert
+    alerts = client.get("/api/alerts", headers=admin_headers).json()
+    if alerts:
+        res_alert = client.post(f"/api/alerts/{alerts[0]['id']}/resolve", headers=admin_headers)
+        assert res_alert.status_code == 200
+        assert res_alert.json()["is_resolved"] is True
+
+    # CSV export
+    csv_res = client.get("/api/reports/export", headers=admin_headers)
+    assert csv_res.status_code == 200
+    assert "text/csv" in csv_res.headers["content-type"]
+
+    # Demo reset re-seeds & warms predictions
+    reset_res = client.post("/api/admin/reset-demo", headers=admin_headers)
+    assert reset_res.status_code == 200
+    assert len(client.get("/api/predictions", headers=admin_headers).json()) > 0

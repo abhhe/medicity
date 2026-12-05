@@ -50,6 +50,22 @@ interface DashboardSummary {
   expiry_breakdown: Record<string, number>;
 }
 
+interface RecentAlert {
+  id: number;
+  severity: string;
+  title: string;
+  message: string;
+  is_resolved: boolean;
+}
+
+interface RecentAuditLog {
+  id: number;
+  action: string;
+  entity_type: string;
+  description: string;
+  timestamp: string;
+}
+
 const RISK_COLORS: Record<string, string> = {
   Critical: '#dc2626',
   High: '#d97706',
@@ -67,7 +83,10 @@ export const DashboardPage: React.FC = () => {
   const [riskDist, setRiskDist] = useState<{ risk_level: string; count: number }[]>([]);
   const [trends, setTrends] = useState<{ date: string; quantity_consumed: number }[]>([]);
   const [facComp, setFacComp] = useState<{ facility_code: string; total_units: number }[]>([]);
-  const [activity, setActivity] = useState<{ recent_alerts: any[]; recent_audit_logs: any[] }>({
+  const [activity, setActivity] = useState<{
+    recent_alerts: RecentAlert[];
+    recent_audit_logs: RecentAuditLog[];
+  }>({
     recent_alerts: [],
     recent_audit_logs: [],
   });

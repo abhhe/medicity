@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '../contexts/AuthContext';
 import { DashboardLayout } from '../layouts/DashboardLayout';
+import { AssistantPage } from '../pages/AssistantPage';
 import { LoginPage } from '../pages/LoginPage';
 import { Badge, ConfirmDialog, ErrorBanner, StatCard } from '../components/UI';
 import { api } from '../services/api';
@@ -94,5 +95,29 @@ describe('MediSaarthi AI Frontend', () => {
     expect(screen.getByText('Central Dashboard')).toBeInTheDocument();
     expect(screen.getByText('What-If Simulation')).toBeInTheDocument();
     window.localStorage.clear();
+  });
+
+  it('renders AssistantPage and displays grounded response on quick-prompt click', async () => {
+    vi.spyOn(api, 'post').mockResolvedValueOnce({
+      data: {
+        answer: 'Facility A is at Critical risk for Medicine X.',
+        provider: 'Deterministic Supply-Chain Engine',
+        supporting_data: {},
+        disclaimer: 'Decision-support only.',
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <AssistantPage />
+      </MemoryRouter>
+    );
+
+    const promptBtn = screen.getByText('Which medicines may run out in the next seven days?');
+    fireEvent.click(promptBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Facility A is at Critical risk/i)).toBeInTheDocument();
+    });
   });
 });

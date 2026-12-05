@@ -234,7 +234,7 @@ export const FacilitiesPage: React.FC = () => {
                 <ZAxis type="number" dataKey="minimum_storage_capacity" range={[80, 320]} name="Storage Capacity" />
                 <Tooltip
                   cursor={{ strokeDasharray: '3 3' }}
-                  formatter={(value: any, name: string) => [value, name]}
+                  formatter={(value: number | string, name: string) => [value, name]}
                   labelFormatter={(_, payload) => payload?.[0]?.payload?.facility_name || ''}
                 />
                 <Scatter name="Facilities" data={filtered} fill="#102a43" />

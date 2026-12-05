@@ -12,6 +12,7 @@ from app.models import Alert, AuditLog, Facility, Medicine, Prediction, Recommen
 from app.schemas import AlertOut, AuditLogOut
 from app.services.intelligence_service import get_expiry_overview, run_predictions
 from app.utils.audit import log_audit
+from app.utils.queries import get_facility_and_medicine_maps
 from app.utils.seed import seed_database
 
 router = APIRouter(tags=["Reports, Alerts & Admin"])
@@ -66,10 +67,11 @@ def export_predictions_csv(
             "Reorder Point",
         ]
     )
+    fac_map, med_map = get_facility_and_medicine_maps(db)
     preds = db.query(Prediction).order_by(Prediction.days_of_stock.asc()).all()
     for p in preds:
-        fac = db.query(Facility.facility_name).filter(Facility.id == p.facility_id).scalar()
-        med = db.query(Medicine.medicine_name).filter(Medicine.id == p.medicine_id).scalar()
+        fac = fac_map[p.facility_id].facility_name if p.facility_id in fac_map else "Unknown"
+        med = med_map[p.medicine_id].medicine_name if p.medicine_id in med_map else "Unknown"
         writer.writerow(
             [
                 fac,

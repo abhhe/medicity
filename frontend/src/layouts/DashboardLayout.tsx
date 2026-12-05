@@ -57,6 +57,12 @@ export const DashboardLayout: React.FC = () => {
 
   return (
     <div className="min-h-screen flex bg-slate-50">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-3 focus:py-2 focus:bg-navy-800 focus:text-white focus:rounded-lg focus:text-xs"
+      >
+        Skip to main content
+      </a>
       {/* Mobile backdrop */}
       {sidebarOpen && (
         <div
@@ -160,7 +166,7 @@ export const DashboardLayout: React.FC = () => {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
+        <main id="main-content" className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
           <Outlet />
         </main>
       </div>

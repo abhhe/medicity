@@ -4,13 +4,14 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.core.permissions import get_current_user, is_network_wide_role
+from app.core.permissions import get_current_user
 from app.database.session import get_db
 from app.ml.forecasting import forecast_daily_demand
 from app.models import ConsumptionHistory, Facility, Inventory, Medicine, Prediction, User
 from app.schemas import PredictionOut, PredictionRunRequest
 from app.services.intelligence_service import get_usable_stock, run_predictions
 from app.utils.audit import log_audit
+from app.utils.queries import resolve_facility_scope
 
 router = APIRouter(prefix="/api/predictions", tags=["Predictions"])
 
@@ -53,9 +54,8 @@ def trigger_predictions(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    fac_id = payload.facility_id
-    if not is_network_wide_role(current_user) and current_user.facility_id:
-        fac_id = current_user.facility_id
+    """Run demand forecasting and stockout risk evaluation for the authorized scope."""
+    fac_id = resolve_facility_scope(current_user, payload.facility_id)
     preds = run_predictions(db, facility_id=fac_id, medicine_id=payload.medicine_id)
     log_audit(
         db,
@@ -77,8 +77,8 @@ def list_predictions(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not is_network_wide_role(current_user) and current_user.facility_id:
-        facility_id = current_user.facility_id
+    """List persisted stockout predictions ordered by lowest days of stock."""
+    facility_id = resolve_facility_scope(current_user, facility_id)
 
     if db.query(Prediction).count() == 0:
         run_predictions(db)
