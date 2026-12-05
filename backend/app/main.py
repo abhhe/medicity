@@ -29,6 +29,8 @@ from app.core.config import get_settings
 from app.core.security import limiter
 from app.database.base import Base
 from app.database.session import SessionLocal, engine, get_db
+from app.models import Prediction
+from app.services.intelligence_service import run_predictions
 from app.utils.seed import seed_database
 
 settings = get_settings()
@@ -42,6 +44,8 @@ async def lifespan(_app: FastAPI):
         db = SessionLocal()
         try:
             seed_database(db, force_reset=False)
+            if db.query(Prediction).count() == 0:
+                run_predictions(db)
         finally:
             db.close()
     except Exception:

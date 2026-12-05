@@ -170,7 +170,8 @@ def answer_assistant_query(
         "Does not provide patient-specific clinical advice or prescribing guidance."
     )
 
-    if settings.GEMINI_API_KEY:
+    gemini_key = (settings.GEMINI_API_KEY or "").strip()
+    if gemini_key:
         system_prompt = (
             "You are MediSaarthi AI, a healthcare supply-chain intelligence assistant. "
             "Answer the administrator's question using ONLY the verified JSON data provided below. "
@@ -181,7 +182,7 @@ def answer_assistant_query(
         )
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{settings.GEMINI_MODEL}:generateContent?key={settings.GEMINI_API_KEY}"
+            f"{settings.GEMINI_MODEL}:generateContent?key={gemini_key}"
         )
         payload = {
             "contents": [

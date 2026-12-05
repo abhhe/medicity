@@ -121,7 +121,7 @@ def forecast_daily_demand(daily_quantities: List[int]) -> ForecastModelResult:
     )
 
     # 2. Random Forest Regressor
-    rf = RandomForestRegressor(n_estimators=40, max_depth=6, random_state=42)
+    rf = RandomForestRegressor(n_estimators=20, max_depth=5, random_state=42)
     rf.fit(X_train, y_train)
     rf_test_preds = rf.predict(X_test)
     rf_mae = float(mean_absolute_error(y_test, rf_test_preds))
@@ -130,7 +130,7 @@ def forecast_daily_demand(daily_quantities: List[int]) -> ForecastModelResult:
     candidates.append(("Random Forest Regressor", rf_mae, rf_rmse, rf_next))
 
     # 3. Gradient Boosting Regressor
-    gb = GradientBoostingRegressor(n_estimators=40, max_depth=3, learning_rate=0.08, random_state=42)
+    gb = GradientBoostingRegressor(n_estimators=20, max_depth=3, learning_rate=0.1, random_state=42)
     gb.fit(X_train, y_train)
     gb_test_preds = gb.predict(X_test)
     gb_mae = float(mean_absolute_error(y_test, gb_test_preds))
